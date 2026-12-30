@@ -20,6 +20,13 @@ var (
 	copyMore = regexp.MustCompile(`^(?:[^;'"-]|-[^;'"-]|'[^']*'|"[^"]*")*;`) // psql sends the server what follows
 )
 
+// A string between $$ and $$, or $body$ and $body$: what a function or a DO block runs.
+var (
+	dollars = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
+	inBlock = regexp.MustCompile(`(?i)\b(?:begin|then|else|loop)\b`) // a statement can follow without a semicolon
+	builds  = regexp.MustCompile(`(?i)\bexecute\s+(?:format\s*\(\s*)?'\s*(?:drop\s+(?:table|schema)|truncate)\b`)
+)
+
 // What a statement does to the data that is there.
 type loss int
 
@@ -140,11 +147,28 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 				}
 			}
 			text = rest
+		case strict && tool == "psql" && dollars.MatchString(text):
+			mark := dollars.FindString(text)
+			body, rest, ok := strings.Cut(text[len(mark):], mark)
+			if !ok {
+				return found
+			}
+			if len(stmt) > 0 && stmt[0] == "DO" {
+				does := sqlLoss(inBlock.ReplaceAllString(body, ";"), tool, strict)
+				if builds.MatchString(body) {
+					does = sqlRemoval
+				}
+				if does == sqlRemoval && !open {
+					return does
+				}
+				found = max(found, does)
+			}
+			stmt, text = append(stmt, "?"), rest
 		case text[0] == '$' || text[0] == '\\' || text[0] == '[' || text[0] == ':':
 			return found
 		case sqlLetter(text[0]):
 			i := 1
-			for i < len(text) && (sqlLetter(text[i]) || text[i] >= '0' && text[i] <= '9') {
+			for i < len(text) && (sqlLetter(text[i]) || text[i] >= '0' && text[i] <= '9' || text[i] == '$' && strict && tool == "psql") {
 				i++
 			}
 			stmt, text = append(stmt, strings.ToUpper(text[:i])), text[i:]

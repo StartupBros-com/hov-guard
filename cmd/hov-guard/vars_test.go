@@ -376,6 +376,15 @@ func TestDecideThrowawayDatabases(t *testing.T) {
 		{"a scratch file, and another", "", "sqlite3 {root}/tmp/x.db \"ATTACH 'shop.db' AS s; DELETE FROM s.t\"", "sql", "", "fixed"},
 		{"a file of the project", "", "sqlite3 {repo}/shop.db 'DELETE FROM t'", "sql", "", "fixed"},
 		{"every row, undone", "", "psql -c 'BEGIN; UPDATE a SET b = 1; ROLLBACK;'", "", "", ""},
+		{"after a block", "", "psql <<'E'\nBEGIN;\nDO $$ BEGIN IF (SELECT count(*) FROM a) <> 9 THEN RAISE EXCEPTION 'no; DROP TABLE a'; END IF; END $$;\nTRUNCATE a;\nCOMMIT;\nE", "sql", "", "fixed"},
+		{"after a function", "", "psql <<'E'\nCREATE FUNCTION f() RETURNS int LANGUAGE sql AS $f$ SELECT 1; $f$;\nDROP TABLE a;\nE", "sql", "", "fixed"},
+		{"a block and a function that only read", "", "psql <<'E'\nCREATE FUNCTION f() RETURNS void LANGUAGE sql AS $f$ DELETE FROM a; $f$;\nDO $$ BEGIN PERFORM 1; END $$;\nE", "", "", ""},
+		{"in a block", "", "psql <<'E'\nDO $do$ BEGIN\n  IF true THEN\n    DELETE FROM a;\n  END IF;\nEND $do$;\nE", "sql", "", "fixed"},
+		{"in a block, some rows", "", "psql <<'E'\nDO $$ BEGIN DELETE FROM a WHERE id = 1; UPDATE a SET b = 1 WHERE id = 2; END $$;\nE", "", "", ""},
+		{"in a block that is undone", "", "psql <<'E'\nBEGIN;\nDO $$ BEGIN TRUNCATE a; END $$;\nROLLBACK;\nE", "", "", ""},
+		{"all tables, in a loop", "", "psql <<'E'\nDO $$ DECLARE r record; BEGIN\n  FOR r IN (SELECT tablename FROM pg_tables WHERE schemaname = 'public') LOOP\n    EXECUTE 'DROP TABLE IF EXISTS ' || quote_ident(r.tablename) || ' CASCADE';\n  END LOOP;\nEND $$;\nE", "sql", "", "fixed"},
+		{"all tables, by a format", "", "psql <<'E'\nDO $$ BEGIN EXECUTE format('truncate table %I', 'a'); END $$;\nE", "sql", "", "fixed"},
+		{"a name with a dollar in it", "", "psql <<'E'\nSELECT a$$b FROM t; TRUNCATE a;\nE", "sql", "", "fixed"},
 	})
 }
 
