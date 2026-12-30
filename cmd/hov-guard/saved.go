@@ -59,6 +59,7 @@ var (
 var (
 	ttyFlags = regexp.MustCompile(`^(?:-i|-t|-it|-ti|--interactive|--tty)$`)
 	terminal = regexp.MustCompile(`^(?:-[a-z]*t[a-z]*|--tty)$`) // it changes the ends of lines, in a dump too
+	stamp    = regexp.MustCompile(`\$\(date (?:-u )?["']?\+[\w%:.-]+["']?\)`)
 	oneName  = regexp.MustCompile(`^\$([A-Za-z_]\w*)$`)
 	otherDB  = regexp.MustCompile(`(?i)\\|\b(?:database|dblink\w*)\b`) // psql's own commands can open another one
 	shortFor = regexp.MustCompile(`^(?:/private)?/(?:tmp|dev|proc|run|var/tmp|var/run|var/folders)(?:/|$)`)
@@ -336,14 +337,18 @@ func folderOf(file string, set *syntax.Stmt, sh *shell) string {
 			}
 		}
 	}
-	folder, last := path.Split(file)
-	if last == "" {
+	file = stamp.ReplaceAllString(file, "now")
+	if rest, ok := strings.CutPrefix(file, "$HOME/"); ok {
+		file = "~/" + rest
+	}
+	if strings.ContainsAny(file, "$`\\*?[]{}\"'") || strings.Contains(file, "..") || file == "" || strings.HasSuffix(file, "/") {
 		return ""
 	}
-	if rest, ok := strings.CutPrefix(folder, "$HOME/"); ok {
-		folder = "~/" + rest
+	if !strings.HasPrefix(file, "~/") && !filepath.IsAbs(file) {
+		return "" // it could be anywhere by now
 	}
-	if folder = path.Clean(folder); strings.ContainsAny(folder, "$`\\*?[{\"'") || strings.Contains(folder, "..") || folder != "~" && folder[0] == '~' && folder[1] != '/' || shortFor.MatchString(folder) {
+	folder := path.Dir(path.Clean(file))
+	if shortFor.MatchString(folder) {
 		return ""
 	}
 	return folder
@@ -375,9 +380,10 @@ func looks(st *syntax.Stmt, file string, sh *shell) bool {
 }
 
 // savedParts finds the statements of a script that run only when it has saved the database they
-// are about, and after which nothing can happen to the copy.
+// are about, and after which nothing can happen to the copy. A script that another command runs
+// does not count: what stands behind that command is not in it.
 func savedParts(file *syntax.File, sh *shell) map[*syntax.Stmt]savedIn {
-	if !strings.Contains(sh.src, "pg_dump") || !strings.Contains(sh.src, "psql") {
+	if sh.depth > 0 || !strings.Contains(sh.src, "pg_dump") || !strings.Contains(sh.src, "psql") {
 		return nil
 	}
 	trusted := true // a function can be called pg_dump, and a trap can remove the file at the end
@@ -388,12 +394,14 @@ func savedParts(file *syntax.File, sh *shell) map[*syntax.Stmt]savedIn {
 		case *syntax.Stmt:
 			trusted = trusted && !n.Background && !n.Coprocess
 		case *syntax.CallExpr:
-			if len(n.Args) > 0 {
-				switch asWritten(n.Args[0].Parts, sh) {
+			for _, w := range n.Args {
+				switch strings.ReplaceAll(asWritten(w.Parts, sh), `\`, "") { // also behind command or builtin
 				case "trap", "alias", "eval":
 					trusted = false
 				}
 			}
+		case *syntax.Assign:
+			trusted = trusted && (n.Name == nil || n.Name.Value != "HOME")
 		}
 		return trusted
 	})
@@ -453,16 +461,11 @@ func (d *decider) isSaved(st *syntax.Stmt, run running, sh *shell) bool {
 	folder := saved.folder
 	if rest, ok := strings.CutPrefix(folder, "~"); ok {
 		folder = d.where.Home + rest
-	} else if !filepath.IsAbs(folder) {
-		if sh.cwd == "" {
-			return false
-		}
-		folder = filepath.Join(sh.cwd, folder)
 	}
 	return !d.where.Temporary(folder)
 }
 
-const spellOut = "If you were asked to remove exactly that, write the psql command out: psql itself and not a variable, with the SQL in -c or a here-document, no variable in it, and without psql's own backslash commands. " +
+const spellOut = "If you were asked to remove exactly that, write the psql command out: psql itself and not a variable, not inside another command such as bash -c or ssh, with the SQL in -c or a here-document, no variable in it, and without psql's own backslash commands. " +
 	"The refusal then gives a line that saves the whole database first."
 
 // saveFirst words the way past a refused removal of tables or rows.
@@ -472,7 +475,7 @@ func (d *decider) saveFirst(st *syntax.Stmt, sh *shell) []string {
 	}
 	to, ok := writtenOut(st, sh)
 	then := sh.written(st)
-	if !ok || then == "" {
+	if !ok || then == "" || sh.depth > 0 {
 		return []string{spellOut, "Otherwise stop and ask the person you work for."}
 	}
 	copies := to.set

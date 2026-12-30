@@ -48,7 +48,8 @@ func sqlLoss(text, tool string, strict bool) loss { return statementLoss(text, t
 // statementLoss does that. In a block, such as the body of a DO, a statement can also follow a
 // BEGIN, a THEN, an ELSE or a LOOP, and EXECUTE runs a string.
 func statementLoss(text, tool string, strict, block bool) (found loss) {
-	cases := 0 // CASE ... END in a value has a THEN and an ELSE too
+	cases := 0     // CASE ... END in a value has a THEN and an ELSE too
+	ended := false // the statement ends here, without a semicolon
 	var made []string
 	mysql := tool == "mysql" || tool == "mariadb"
 	inDefinition := false
@@ -58,7 +59,7 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 	for {
 		text = strings.TrimLeft(text, " \n\t\r\f")
 		switch {
-		case text == "" || text[0] == ';':
+		case ended || text == "" || text[0] == ';':
 			cases = 0
 			if len(stmt) > 0 {
 				if stmt[0] == "COPY" || stmt[0] == "DELIMITER" {
@@ -76,6 +77,8 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 					if stmt[0] == "DROP" { // the next one of that name is another table
 						made = slices.DeleteFunc(made, func(name string) bool { return slices.Contains(stmt, name) })
 					}
+				} else if filterUnread(stmt) {
+					// nobody can say
 				} else if destructiveStatement(stmt, tool, strict) || strict && dropsColumn(stmt) {
 					// MySQL cannot take back a DROP or a TRUNCATE.
 					if !open || mysql && stmt[0] != "DELETE" {
@@ -99,6 +102,10 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 					}
 				}
 				stmt = stmt[:0]
+			}
+			if ended {
+				ended = false
+				continue
 			}
 			if text == "" {
 				return found
@@ -148,7 +155,7 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 		case strict && tool == "psql" && len(stmt) == 0 && ownLine.MatchString(text): // \set ON_ERROR_STOP on
 			_, text, _ = strings.Cut(text, "\n")
 		case strict && tool == "psql" && len(stmt) > 0 && sends.MatchString(text):
-			text = ";" + text[len(sends.FindString(text)):]
+			ended, text = true, text[len(sends.FindString(text)):]
 		case strict && tool == "psql" && len(stmt) == 0 && copyLine.MatchString(text):
 			line, rest, _ := strings.Cut(text, "\n")
 			if more := line[len(copyMore.FindString(line)):]; more != line && !blank.MatchString(more) {
@@ -178,7 +185,7 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 				found = max(found, does)
 			}
 			stmt, text = append(stmt, "?"), rest
-		case text[0] == '$' || text[0] == '\\' || text[0] == '[' || text[0] == ':':
+		case text[0] == '\\' || !block && (text[0] == '$' || text[0] == '[' || text[0] == ':'):
 			return found
 		case sqlLetter(text[0]):
 			i := 1
@@ -188,13 +195,15 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 			word, rest := strings.ToUpper(text[:i]), text[i:]
 			if block {
 				switch word {
-				case "CASE":
-					cases++
+				case "CASE": // as the first word it is a statement, which has others inside
+					if len(stmt) > 0 && stmt[0] != "END" {
+						cases++
+					}
 				case "END":
 					cases = max(0, cases-1)
 				case "BEGIN", "THEN", "ELSE", "LOOP":
 					if cases == 0 {
-						text = ";" + rest
+						ended, text = true, rest
 						continue
 					}
 				}
@@ -207,8 +216,19 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 }
 
 // runsNext reports a statement of a block that runs the string that comes next.
-func runsNext(s []string) bool {
-	return slices.Equal(s, []string{"EXECUTE"}) || slices.Equal(s, []string{"EXECUTE", "FORMAT", "("})
+func runsNext(s []string) bool { return len(s) > 0 && s[0] == "EXECUTE" }
+
+// filterUnread reports a DELETE or an UPDATE that has its WHERE in a variable, as far as can be told.
+func filterUnread(s []string) bool {
+	if s[0] != "DELETE" && s[0] != "UPDATE" {
+		return false
+	}
+	for i := 2; i < len(s); i++ {
+		if s[i] == "UNREAD" && !slices.Contains([]string{"FROM", "ONLY", ".", "=", ","}, s[i-1]) {
+			return true
+		}
+	}
+	return false
 }
 
 // temporary gives the name of the temporary table that a statement makes. One that lasts is
@@ -322,7 +342,7 @@ func destructiveStatement(s []string, tool string, strict bool) bool {
 			}
 			target = target[2:]
 		}
-		if s[1] == "DATABASE" && forTests(target[0]) {
+		if s[1] == "DATABASE" && forTests(strings.ReplaceAll(target[0], "UNREAD", "1")) {
 			return false
 		}
 		if len(target) == 5 && s[1] == "DATABASE" && strings.Join(target[1:], " ") == "WITH ( FORCE )" {

@@ -34,7 +34,6 @@ func TestTablesGoAfterACopy(t *testing.T) {
 		file + `docker exec db pg_dump -Fc -U app app > "$f" && test -s "$f" && docker exec -it db psql -U app app -c "TRUNCATE orders"`,
 		file + `timeout -k 5 600 pg_dump -Fc shop > "$f" && test -s "$f" && timeout -s INT 30 psql shop -c "DROP SCHEMA public CASCADE"`,
 		file + `PGPASSWORD=x pg_dump -Fc -h db.example.com shop > "$f" && test -s "$f" && PGPASSWORD=x psql -h db.example.com shop -c "TRUNCATE a"`,
-		`ssh web1 'test ! -e ~/x.dump && pg_dump -Fc shop > ~/x.dump && test -s ~/x.dump && psql shop -c "TRUNCATE orders"'`,
 	} {
 		checkEffect(t, cmd, "")
 	}
@@ -54,7 +53,7 @@ func TestTablesGoAfterACopy(t *testing.T) {
 	// A file that does not stay, or that nobody can place.
 	for _, name := range []string{
 		"/tmp/x.dump", "//tmp/x.dump", "/var/tmp/x", "/dev/shm/x", "//dev/null", "/dev/null", "/private/tmp/x", "/var/folders/a/b/x", "$TMPDIR/x", "$DIR/x", "~/../../tmp/x",
-		"$(mktemp)", "$(mktemp -d)/x", "~root/x", "~+/x", "`pwd`/x", "",
+		"$(mktemp)", "$(mktemp -u)", "`mktemp -u`", "$(mktemp -d)/x", "$TMPFILE", "~root/x", "~+/x", "`pwd`/x", "", "x.dump", "./x.dump", "~/", "~/$X", "~/$(rm -rf x)",
 	} {
 		checkEffect(t, "f="+name+strings.TrimPrefix(save, "f=~/shop-$(date +%F).dump")+empty, "sql")
 	}
@@ -72,7 +71,16 @@ func TestTablesGoAfterACopy(t *testing.T) {
 		checkEffect(t, save+between+" && "+empty, "sql")
 		checkEffect(t, save+empty+"; "+between, "sql")
 	}
+	// What another command runs is only a part of what happens.
 	for _, cmd := range []string{
+		`bash -c 'LINE' && rm "$f"`, `sh -c 'LINE' > "$f"`, `eval 'LINE'; rm x`, `timeout 60 bash -c 'LINE' && rm x`, `su postgres -c 'LINE'; rm x`, "bash <<'X'\nLINE\nX\nrm x",
+		`ssh web1 'LINE'`, `ssh web1 'LINE' && ssh web1 rm x`, `trap 'rm x' EXIT; bash -c 'LINE'`, `bash -c 'LINE'`,
+	} {
+		checkEffect(t, strings.Replace(cmd, "LINE", save+empty, 1), "sql")
+	}
+	for _, cmd := range []string{
+		`D=/tmp/x; test ! -e "$D.dump" && pg_dump -Fc "$DATABASE_URL" > "$D.dump" && test -s "$D.dump" && ` + empty, `pushd /tmp; ` + strings.ReplaceAll(save, "~/", "") + empty,
+		`command trap 'rm x' EXIT; ` + save + empty, `builtin trap 'rm x' EXIT; ` + save + empty, `\trap 'rm x' EXIT; ` + save + empty, `HOME=/tmp; ` + save + empty, `export HOME=/tmp; ` + save + empty,
 		save + client + ` -c "\c other" -c "TRUNCATE orders"`, save + client + ` -c '\connect other' -c "TRUNCATE orders"`, save + client + ` -c "\i switch.sql" -c "TRUNCATE orders"`,
 		save + client + " <<'E'\n\\c other\nTRUNCATE orders;\nE", save + client + ` -f clean.sql -c "TRUNCATE orders"`,
 		save + client + ` -c "DROP DATABASE shop"`, save + client + ` -c "DROP /* x */ DATABASE shop"`, save + client + ` -c "DROP DATABASE other" -c "TRUNCATE orders"`,
@@ -99,7 +107,7 @@ func TestTheLineThatSavesFirst(t *testing.T) {
 		`psql "host=db.example.com dbname=shop" -c 'DROP TABLE orders'`, `PGPASSWORD="$PW" psql -d shop -c 'DROP TABLE orders'`,
 		`PGHOST=db.example.com psql -c 'DROP TABLE orders'`, `psql "$(cat .url)" -c 'DROP TABLE orders'`,
 		`docker compose exec -T db psql -U postgres -c 'DROP TABLE orders'`, `docker exec -it db psql -U postgres -c 'DROP TABLE orders'`, `sudo -u postgres psql shop -c 'DROP TABLE orders'`,
-		`doppler run -- psql "$DATABASE_URL" -c 'DROP TABLE orders'`, `timeout -k 5 60 psql shop -c 'DROP TABLE orders'`, `timeout -s INT 60 psql shop -c 'DROP TABLE orders'`,
+		`timeout -k 5 60 psql shop -c 'DROP TABLE orders'`, `timeout -s INT 60 psql shop -c 'DROP TABLE orders'`,
 		`psql -d "$DB_NAME" -h "$DB_HOST" -U"$DB_USER" -c 'DROP TABLE orders'`,
 		`psql shop -c 'DO $$ BEGIN TRUNCATE orders; END $$'`,
 	} {
@@ -116,7 +124,7 @@ func TestTheLineThatSavesFirst(t *testing.T) {
 		}
 	}
 	for _, cmd := range []string{
-		`echo 'TRUNCATE orders' | psql shop`, `psql shop < drop.sql -c 'DROP TABLE orders'`, `psql shop -c "TRUNCATE $t"`, `psql shop -c "\c other" -c "TRUNCATE orders"`,
+		`doppler run -- psql "$DATABASE_URL" -c 'DROP TABLE orders'`, `bash -c 'psql shop -c "DROP TABLE orders"'`, `echo 'TRUNCATE orders' | psql shop`, `psql shop < drop.sql -c 'DROP TABLE orders'`, `psql shop -c "TRUNCATE $t"`, `psql shop -c "\c other" -c "TRUNCATE orders"`,
 	} {
 		if refused := newDecider().decide(request{Command: cmd, Cwd: "/work"}); refused.Fixed || !strings.Contains(refused.Message, spellOut) || strings.Contains(refused.Message, "f=~/") {
 			t.Errorf("%s\nwas refused with %+v", cmd, refused)

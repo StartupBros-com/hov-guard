@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"regexp"
 	"slices"
@@ -2019,7 +2020,9 @@ func place(run running, operands []word, dots bool) (placed []string, unknown in
 		case o.all:
 			names := matching(full, "*")
 			if len(names) == 0 && keep.Whole(full) { // only root can look into /root
-				names = []string{full}
+				if _, err := os.ReadDir(full); errors.Is(err, fs.ErrPermission) {
+					names = []string{full}
+				}
 			}
 			placed = append(placed, names...)
 		default:

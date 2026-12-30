@@ -16,6 +16,13 @@ import (
 type shellInputData struct {
 	redirs []*syntax.Redirect
 	pipe   *syntax.Stmt
+	loose  bool // give what holds a variable too, see withUnread
+}
+
+// sql is the input of a database client.
+func (in shellInputData) sql() string {
+	in.loose = true
+	return in.text()
 }
 
 var (
@@ -41,8 +48,14 @@ func (in shellInputData) text() string {
 	}
 	if doc != nil {
 		if doc.Op == syntax.WordHdoc {
-			text, _ := literal(doc.Word.Parts, false)
+			text, ok := literal(doc.Word.Parts, false)
+			if !ok && in.loose {
+				return withUnread(doc.Word.Parts)
+			}
 			return text
+		}
+		if doc.Hdoc != nil && in.loose && doc.Word.Lit() != "" { // <<E, and not <<'E'
+			return withUnread(doc.Hdoc.Parts)
 		}
 		if doc.Hdoc != nil {
 			return doc.Hdoc.Lit()
@@ -59,8 +72,10 @@ func (in shellInputData) text() string {
 	words := make([]string, len(call.Args))
 	for i, arg := range call.Args {
 		s, fixed := literal(arg.Parts, false)
-		if !fixed {
+		if !fixed && (!in.loose || i == 0) {
 			return ""
+		} else if !fixed {
+			s = withUnread(arg.Parts)
 		}
 		words[i] = s
 	}
@@ -111,21 +126,28 @@ func harmlessStart(words []*syntax.Word, i int) string {
 	return ""
 }
 
-var (
-	varName = regexp.MustCompile(`\$\w+`)
-	// SQL that removes a whole table, whatever its name is. A WHERE can be in a variable too.
-	removesNamed = regexp.MustCompile(`(?i)(?:^|;)\s*(?:truncate\s|drop\s+(?:table|schema|database)\s|delete\s+from\s+[\w."$]+\s*(?:;|$))`)
-)
+// changesSQL is what an argument has to hold to be read although a part of it is not known.
+var changesSQL = regexp.MustCompile(`(?i)\b(?:truncate|drop|delete|alter|update)\s`)
 
-// removalOf gives SQL such as TRUNCATE $t, with a name in place of each variable.
-func removalOf(w *syntax.Word, sh *shell) string {
-	if !fixedText(w.Parts, true, sh) {
-		return ""
+// unread is the name that SQL gets where only the shell can say what stands there.
+const unread = "unread"
+
+// withUnread gives a word with that in it: TRUNCATE orders_$day is TRUNCATE orders_unread.
+func withUnread(parts []syntax.WordPart) string {
+	var text strings.Builder
+	for _, part := range parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			text.WriteString(unescape(p.Value, "$`\"\\"))
+		case *syntax.SglQuoted:
+			text.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			text.WriteString(withUnread(p.Parts))
+		default:
+			text.WriteString(unread)
+		}
 	}
-	if text := asWritten(w.Parts, sh); removesNamed.MatchString(text) {
-		return varName.ReplaceAllString(text, "unread")
-	}
-	return ""
+	return text.String()
 }
 
 var (
@@ -152,7 +174,7 @@ func (d *decider) database(st *syntax.Stmt, run running, input shellInputData, s
 		} else if start := harmlessStart(run.raw, i); start != "" {
 			args[i] = start + "x"
 		} else if i < len(run.raw) {
-			if text := removalOf(run.raw[i], sh); text != "" {
+			if text := withUnread(run.raw[i].Parts); changesSQL.MatchString(text) {
 				args[i] = text
 			}
 		}
@@ -352,7 +374,7 @@ func (a *assessment) sql(tool string, args []string, input shellInputData) {
 			}
 			if file, rest, ok := valueOption(args, "-f", "--file"); ok {
 				if file == "-" {
-					queries = append(queries, input.text())
+					queries = append(queries, input.sql())
 					input = shellInputData{} // The stream is consumed only once.
 				} else {
 					a.review("sql")
@@ -418,7 +440,7 @@ func (a *assessment) sql(tool string, args []string, input shellInputData) {
 		return
 	}
 	if stdin {
-		queries = append(queries, input.text())
+		queries = append(queries, input.sql())
 	}
 	a.streams = stdin
 	a.leaves = slices.ContainsFunc(queries, func(query string) bool { return connects.MatchString(query) || dropsDatabase.MatchString(query) })

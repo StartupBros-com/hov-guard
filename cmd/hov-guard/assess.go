@@ -245,7 +245,7 @@ func (a *assessment) statement(st *syntax.Stmt, shell bool, body *report, pipe *
 			return
 		}
 		if len(call.Args) > 0 {
-			a.command(call.Args, shellInputData{st.Redirs, pipe})
+			a.command(call.Args, shellInputData{redirs: st.Redirs, pipe: pipe})
 		}
 	default:
 		a.review("control")
