@@ -38,7 +38,7 @@ Then start `codex`. Where it says "Hooks need review", choose "Trust all and con
 
 Codex updates plugins by itself when it starts. After any change in one it refuses every command, even `ls`, until you have approved the plugin again. That is why the first line ends in `@codex`: that branch changes only for a fix that matters in Codex. If each command fails with "PreToolUse hook failed", close Codex, start it again and approve.
 
-If you installed it from hov-stack before, run the two lines above, then `codex plugin remove hov-guard@hov-codex` (or `hov-guard@hov`), and approve once more. If you added [rules for it](#what-differs-between-the-agents), put `hov-guard-hov-guard-codex` in their path.
+If you installed it from hov-stack before, it goes on working as you approved it, without updates. To get those, run the two lines above, then `codex plugin remove hov-guard@hov-codex` (or `hov-guard@hov`), and approve once more. If you added [rules for it](#what-differs-between-the-agents), put `hov-guard-hov-guard-codex` in their path.
 
 **omp:**
 
@@ -63,7 +63,7 @@ mkdir -p ~/.local/share/hov-guard && echo on > ~/.local/share/hov-guard/agy-appr
 
 In a Claude Code session that was already open, the first command that looks like a delete downloads the program. From then on hov-guard checks what the agent types there, but not what a script calls.
 
-It runs on Linux, macOS and Windows, in WSL or without it. On Windows it needs [Git for Windows](https://git-scm.com/downloads/win), which Claude Code uses as its shell there, and it was tried there with Claude Code and the engine of Claude Desktop only. There is nothing else to install. The first session downloads one program of about 2 MB from this repository's releases and checks it against a hash that came with the plugin.
+It runs on Linux, macOS and Windows, in WSL or without it. On Windows it needs [Git for Windows](https://git-scm.com/downloads/win), which Claude Code uses as its shell there, and it was tried there with Claude Code and the engine of Claude Desktop only. There is nothing else to install. The first session downloads one program of less than 3 MB from this repository's releases and checks it against a hash that came with the plugin.
 
 **Already have it from hov-stack?** Then keep it: `hov-guard@hov` gets the same updates. Don't install both, or every command is checked twice.
 

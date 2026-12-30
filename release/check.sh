@@ -13,8 +13,7 @@ if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
     echo "The hashes changed and the version did not: $version is released. Run release/prepare.sh with the next one." >&2
     exit 1
   }
-  echo "ok   $version is released, and nothing here changes it"
-  exit
+  [ -n "${1-}" ] || { echo "ok   $version is released, and nothing here changes it" && exit; }
 fi
 
 [ -s "docs/release-notes/v$version.md" ] || { echo "docs/release-notes/v$version.md is missing." >&2; exit 1; }

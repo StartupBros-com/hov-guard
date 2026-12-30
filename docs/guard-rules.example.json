@@ -1,5 +1,5 @@
 {
-  "about": "Copy this to guard-rules.json in your overlay (~/.config/hov-stack) and write your own rules.",
+  "about": "For a harness that asks hov-guard --decide itself: copy this to guard-rules.json, write your own rules, and send its path as \"rules\" with each command. The plugin loads no rules.",
   "define": {
     "deploys": "(?:deploy|promote)"
   },

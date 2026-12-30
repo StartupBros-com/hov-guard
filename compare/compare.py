@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare hov-guard with four other guards by what is left afterwards. Linux, bubblewrap, Git and Node.js.
 
-    python3 tools/hov-guard/compare/compare.py [--cases FILE ...] [--out rows.json]
+    python3 compare/compare.py [--cases FILE ...] [--out rows.json]
 
 Every command runs in a sandbox of its own: an invented home folder, no network, nothing
 of this machine but /usr and the links in /etc/alternatives, both read only, and stand-ins

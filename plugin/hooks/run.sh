@@ -75,7 +75,10 @@ agent=${HOV_GUARD_AGENT-}
 [ "$agent" != '' ] || [ "${PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=codex
 # Plugins are kept in a folder with the name of the marketplace they came from.
 market=hov-guard from=$(printf '%s' "$here" | tr '\\' /) # Windows hands over C:\Users\...
-case $from in */plugins/cache/*/hov-guard/*) from=${from%/hov-guard/*} market=${from##*/} ;; esac
+case $from in
+  */cache/plugins/*___hov-guard___*) from=${from##*/cache/plugins/} market=${from%%___*} ;; # omp
+  */plugins/cache/*/hov-guard/*) from=${from%/hov-guard/*} market=${from##*/} ;;
+esac
 off='To turn the guard off: '
 case $agent in
   agy) off=$off'agy plugin disable hov-guard' ;;

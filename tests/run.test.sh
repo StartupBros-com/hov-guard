@@ -107,6 +107,9 @@ check 'in Codex, from the marketplace of hov-stack' 'codex plugin remove hov-gua
 check 'in Claude Code, from another marketplace' 'claude plugin disable hov-guard@claude-community' \
   "$(CLAUDE_PLUGIN_DATA="$tmp/none" HOV_GUARD_DOWNLOADS="$files/empty" sh "$tmp/plugins/cache/claude-community/hov-guard/1/hooks/run.sh" --session-start </dev/null | turnoff)"
 check 'in omp' 'omp plugin uninstall hov-guard@hov-guard' "$(HOV_GUARD_AGENT=omp run none empty --session-start '{}' | turnoff)"
+mkdir -p "$tmp/omp/cache/plugins" && cp -R "$tmp/plugin" "$tmp/omp/cache/plugins/hov___hov-guard___0.1.27"
+check 'in omp, from the marketplace of hov-stack' 'omp plugin uninstall hov-guard@hov' \
+  "$(CLAUDE_PLUGIN_DATA="$tmp/none" HOV_GUARD_AGENT=omp HOV_GUARD_DOWNLOADS="$files/empty" sh "$tmp/omp/cache/plugins/hov___hov-guard___0.1.27/hooks/run.sh" --session-start </dev/null | turnoff)"
 check 'and what a refusal says too' 'codex plugin remove hov-guard@hov-guard' "$(PLUGIN_DATA="$tmp/none" run none empty --hook "$(typed 'rm -rf x')" | turnoff)"
 
 # agy, which runs a command when its hook fails or says nothing that is JSON
