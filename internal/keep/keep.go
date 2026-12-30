@@ -58,7 +58,11 @@ type Where struct {
 
 // Every folder directly inside one of these is the system's, another account's, or a
 // whole mounted disk.
-var systemHolders = set("/usr", "/var", "/home", "/mnt", "/Users", "/Volumes", "/private", "/System", "/Library")
+var systemHolders = set("/usr", "/var", "/home", "/mnt", "/Users", "/Volumes", "/private", "/private/var", "/System", "/Library")
+
+// Folders of the system that are gone as well when every name in them is: rm -rf /etc/*.
+// The rest of what system reports has folders to empty, such as /var/cache or /app.
+var systemWhole = set("/etc", "/private/etc", "/boot", "/root", "/opt", "/bin", "/sbin", "/lib", "/lib64", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64")
 
 // Folders at the top of the home folder that hold keys, logins, the settings and records
 // of the tools agents run, or a person's own files. Nothing routine removes one whole.
@@ -519,7 +523,7 @@ func holdsHistory(path, rest string) bool {
 }
 
 // everything refuses a removal that names every visible entry of the home folder, a
-// kept checkout or a linked worktree.
+// folder of the system, a kept checkout or a linked worktree.
 func (c *call) everything(dir string, named map[string]bool) Verdict {
 	if len(named) < 2 {
 		return Verdict{}
@@ -528,6 +532,8 @@ func (c *call) everything(dir string, named map[string]bool) Verdict {
 	switch {
 	case dir == c.Home:
 		v = Verdict{Reason: Home, Path: dir, All: true, Fixed: true}
+	case systemWhole[dir]:
+		v = Verdict{Reason: System, Path: dir, All: true, Fixed: true}
 	case c.scratch(dir):
 		return Verdict{}
 	case c.kept(dir):
