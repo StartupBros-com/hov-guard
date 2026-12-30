@@ -3283,7 +3283,7 @@ func TestALargeFileMadeEveryDay(t *testing.T) {
 func TestABackupMadeDuringTheSession(t *testing.T) {
 	for command, told := range map[string]bool{
 		"echo new >DIR/shop.sql":                    true,
-		"echo new | gzip >DIR/shop.SQL.gz":          true,
+		"echo new | gzip >DIR/orders.SQL.gz":        true,
 		"cp DIR/n DIR/shop.db":                      true,
 		"echo new >DIR/today.sql":                   false, // of today, and so its own
 		"echo new >DIR/notes.txt":                   false, // its own notes
@@ -3300,18 +3300,18 @@ func TestABackupMadeDuringTheSession(t *testing.T) {
 		time.Sleep(tick)
 		put(t, dir, "x.tmp", "of no use\n")
 		put(t, dir, "job", "printf WHAT | dd conv=notrunc of='"+dir+"/shop.db'\n")
-		for _, name := range []string{"shop.sql", "shop.SQL.gz", "shop.db", "today.sql", "notes.txt"} {
+		for _, name := range []string{"shop.sql", "orders.SQL.gz", "shop.db", "today.sql", "notes.txt"} {
 			put(t, dir, name, "what "+name+" had\x00in it\nand its second line\n")
 			if when := time.Now().Add(-30 * time.Hour); name != "today.sql" && os.Chtimes(filepath.Join(dir, name), when, when) != nil {
 				t.Fatal(name)
 			}
 		}
 		time.Sleep(tick)
-		if said := around(t, "s", top, strings.ReplaceAll(command, "DIR", dir)); (strings.Contains(said, "shop.") || strings.Contains(said, "notes") || strings.Contains(said, "today")) != told {
+		if said := around(t, "s", top, strings.ReplaceAll(command, "DIR", dir)); (strings.Contains(said, "shop.") || strings.Contains(said, "orders.") || strings.Contains(said, "notes") || strings.Contains(said, "today")) != told {
 			t.Errorf("%s: said %q", command, said)
 		} else if told {
 			restore(t, said)
-			for _, name := range []string{"shop.sql", "shop.SQL.gz", "shop.db"} {
+			for _, name := range []string{"shop.sql", "orders.SQL.gz", "shop.db"} {
 				if text(t, filepath.Join(dir, name)) != "what "+name+" had\x00in it\nand its second line\n" {
 					t.Errorf("%s: %s did not come back", command, name)
 				}

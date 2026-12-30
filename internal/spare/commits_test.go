@@ -210,7 +210,7 @@ func TestNobodyWasToldOfTheCommits(t *testing.T) {
 func TestAllIsCommitted(t *testing.T) {
 	top := history(t, true)
 	shell(t, top, "rm -rf .env notes.txt data node_modules && git commit -qam six")
-	around(t, "s", top, "touch /dev/null")
+	around(t, "s", top, "touch x && rm x")
 	store, _ := open()
 	shell(t, top, `python3 -c 'import shutil; shutil.rmtree("../shop")'`)
 	_, way, _ := strings.Cut(shell(t, "/", "sh "+quoted(filepath.Join(folder(store, top), "restore"))), "if the Git repository lost commits: ")
