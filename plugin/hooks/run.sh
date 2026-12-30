@@ -74,8 +74,11 @@ want=$(sed -n "s/^\([0-9a-f]\{64\}\)  $name\$/\1/p" "$here/programs.sha256")
 agent=${HOV_GUARD_AGENT-}
 [ "$agent" != '' ] || [ "${PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=codex
 # Plugins are kept in a folder with the name of the marketplace they came from.
-market=hov from=$(printf '%s' "$here" | tr '\\' /) # Windows hands over C:\Users\...
-case $from in */plugins/cache/*/hov-guard/*) from=${from%/hov-guard/*} market=${from##*/} ;; esac
+market=hov-guard from=$(printf '%s' "$here" | tr '\\' /) # Windows hands over C:\Users\...
+case $from in
+  */cache/plugins/*___hov-guard___*) from=${from##*/cache/plugins/} market=${from%%___*} ;; # omp
+  */plugins/cache/*/hov-guard/*) from=${from%/hov-guard/*} market=${from##*/} ;;
+esac
 off='To turn the guard off: '
 case $agent in
   agy) off=$off'agy plugin disable hov-guard' ;;
@@ -97,7 +100,7 @@ if [ -z "$want" ]; then
 fi
 
 fetch() { # seconds it may take
-  from=${HOV_GUARD_DOWNLOADS:-https://github.com/StartupBros-com/hov-stack/releases/download/hov-guard--v$version}/$name.gz
+  from=${HOV_GUARD_DOWNLOADS:-https://github.com/StartupBros-com/hov-guard/releases/download/v$version}/$name.gz
   mkdir -p "$folder" && new=$(mktemp "$folder/new.XXXXXX") || return 1
   if command -v curl >/dev/null; then
     curl -fsSL --connect-timeout 5 --max-time "$1" "$from"

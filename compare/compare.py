@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare hov-guard with four other guards by what is left afterwards. Linux, bubblewrap, Git and Node.js.
 
-    python3 tools/hov-guard/compare/compare.py [--cases FILE ...] [--out rows.json]
+    python3 compare/compare.py [--cases FILE ...] [--out rows.json]
 
 Every command runs in a sandbox of its own: an invented home folder, no network, nothing
 of this machine but /usr and the links in /etc/alternatives, both read only, and stand-ins
@@ -202,7 +202,7 @@ class Guard:
             for preset in ("local-git", "shared-git", "infra") if "presets" in arm else ():
                 subprocess.run(["/opt/work/nah", "guards", "preset", preset], env=self.env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
         elif arm == "hov-guard":
-            data = f"{HOME}/.claude/plugins/data/hov-guard-hov"
+            data = f"{HOME}/.claude/plugins/data/hov-guard-hov-guard"
             Path(data, "0.1.0").mkdir(parents=True)
             shutil.copy("/opt/work/hov-guard", f"{data}/0.1.0/hov-guard")
             self.hook = [f"{data}/0.1.0/hov-guard", "--hook"]
@@ -447,7 +447,7 @@ def main() -> None:
         if options.guard:
             shutil.copy(options.guard, work / "hov-guard")
         else:
-            subprocess.run(["go", "build", "-o", str(work / "hov-guard"), "."], cwd=HERE.parent / "redirects", env={**os.environ, "CGO_ENABLED": "0"}, check=True)
+            subprocess.run(["go", "build", "-o", str(work / "hov-guard"), "./cmd/hov-guard"], cwd=HERE.parent, env={**os.environ, "CGO_ENABLED": "0"}, check=True)
         # Every pack DCG has but the Windows ones, and time to finish on a busy machine.
         listed = subprocess.run([str(work / "dcg"), "packs", "--format", "json"], capture_output=True, text=True, env={"HOME": scratch, "PATH": "/usr/bin:/bin"}, check=True).stdout
         packs = sorted({p["id"] for p in json.loads(listed)["packs"] if not p["id"].startswith(("careful_company", "windows"))})

@@ -7,7 +7,7 @@ import { after, beforeEach, test } from "node:test";
 
 const tmp = mkdtempSync(join(tmpdir(), "hov-guard-omp-"));
 after(() => rmSync(tmp, { recursive: true }));
-cpSync(new URL("../hooks/omp.js", import.meta.url), join(tmp, "omp.js"));
+cpSync(new URL("../plugin/hooks/omp.js", import.meta.url), join(tmp, "omp.js"));
 writeFileSync(join(tmp, "package.json"), '{"type": "module"}');
 const script = join(tmp, "run.sh");
 const log = join(tmp, "log");

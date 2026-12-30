@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test.sh [<edition>]: starts the hooks of the edition as Claude Code does. Without a folder
-# that holds a built one, it builds one from HEAD.
+# that holds a built one, it builds one from this checkout.
 set -euo pipefail
 cd "$(dirname "$0")"
 tmp=$(mktemp -d) || exit 1
@@ -15,7 +15,7 @@ case $(uname -s) in MINGW* | MSYS*)
   jq() { command jq --binary "$@"; } # or each line ends as Windows ends one
   ;;
 esac
-if [ -n "${1-}" ]; then cp -R "$1" "$tmp/plugin"; else bash build.sh "$tmp/plugin" HEAD; fi
+if [ -n "${1-}" ]; then cp -R "$1" "$tmp/plugin"; else bash build.sh "$tmp/plugin"; fi
 mkdir "$tmp/project" "$tmp/env" "$tmp/locked"
 printf '#!/bin/sh\nrm -rf "$1"\n' >"$tmp/project/clean.sh"
 version=$(cat "$tmp/plugin/VERSION")
@@ -33,7 +33,7 @@ start=$(jq -cn --arg d "$(native "$tmp/project")" '{hook_event_name: "SessionSta
 
 check 'a session starts without a word' 'exit 0' "$(run SessionStart data "$start")"
 check 'and has unpacked one program' 1 "$(find "$tmp/data" -name 'hov-guard*' -type f -path "*/$version-*" | wc -l | tr -d ' ')"
-check 'scripts of the session find its rm' yes "$(. "$tmp/env/sessionstart-hook-1.sh" && case $(command -v rm) in */data/sessions/s/bin/rm) echo yes ;; esac)"
+check 'scripts of the session find its rm' /data/sessions/s/bin/rm "$(. "$tmp/env/sessionstart-hook-1.sh" && command -v rm | sed 's|.*/data/|/data/|')"
 for command in 'ls -la' 'npm test' 'sh clean.sh x' 'for d in a b; do rm -rf "$d"; done' 'rm -rf build'; do
   check "it lets run, without a word: $command" 'exit 0' "$(run PreToolUse data "$(typed "$command")")"
 done
