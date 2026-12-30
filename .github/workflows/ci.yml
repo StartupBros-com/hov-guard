@@ -47,6 +47,14 @@ jobs:
             --proc /proc --dev /dev --tmpfs /tmp --tmpfs /home /usr/bin/true ||
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           echo HOV_GUARD_TEST_NEEDS_ROOT=1 >>"$GITHUB_ENV"
+      # The commands that the tests run as an agent would are written for these.
+      - name: GNU sed, touch and timeout
+        if: runner.os == 'macOS'
+        run: |
+          brew install --quiet coreutils gnu-sed
+          mkdir "$RUNNER_TEMP/gnu"
+          for tool in sed touch timeout; do ln -s "$(brew --prefix)/bin/g$tool" "$RUNNER_TEMP/gnu/$tool"; done
+          echo "$RUNNER_TEMP/gnu" >>"$GITHUB_PATH"
       - name: The program
         run: |
           go vet ./...

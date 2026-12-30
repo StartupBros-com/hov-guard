@@ -117,8 +117,8 @@ func TestAgy(t *testing.T) {
 	p.reaches(said(t, got, "overwrite", "CommandLine"), later)
 
 	// One command can run in a folder of its own.
-	for from, own := range map[string]string{repo: "/usr", "/": "usr"} {
-		call := map[string]any{"name": "run_command", "args": map[string]any{"CommandLine": "rm -rf ../etc", "Cwd": own}}
+	for from, own := range map[string]string{repo: "/dev", "/": "dev"} {
+		call := map[string]any{"name": "run_command", "args": map[string]any{"CommandLine": "rm -rf ../usr", "Cwd": own}}
 		if got := p.in("--hook", event("PreToolUse", "", map[string]any{"cwd": from, "toolCall": call})); said(t, got, "decision") != "deny" {
 			t.Errorf("from %s, in %s: %s", from, own, got)
 		}

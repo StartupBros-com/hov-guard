@@ -58,11 +58,11 @@ func TestDecideLaunchersLeaveAlone(t *testing.T) {
 		"uv pip uninstall database", "uv tool uninstall terraform", "uv sync", "poetry remove database", "mise install terraform", "mise uninstall terraform@1",
 		"bundle install", "op item list", "doppler secrets", "direnv allow .", "tmux kill-session -t db", "tmux send-keys -t x 'please delete the project (now' Enter",
 		"nix build", "watch 'ls -la'", "cargo run -- git clean", "go run . -- rm -rf /", "tool --note 'terraform destroy' -- x",
-		"docker run --rm img echo dropdb shop", "docker run --rm img echo gh repo delete a/b", "flock /tmp/l echo rm -rf /etc", "watch echo rm -rf /",
-		"strace -f printf 'rm -rf /'", "tmux rename-window 'rm -rf /etc is blocked'", "tmux display-message 'rm -rf / was refused'",
+		"docker run --rm img echo dropdb shop", "docker run --rm img echo gh repo delete a/b", "flock /tmp/l echo rm -rf /usr", "watch echo rm -rf /",
+		"strace -f printf 'rm -rf /'", "tmux rename-window 'rm -rf /usr is blocked'", "tmux display-message 'rm -rf / was refused'",
 		"powershell.exe -c \"Write-Host \\\"next: \\`gh repo delete a/b\\` is refused\\\"\"",
 		// Files in a container or a sandbox are not the ones here.
-		"docker exec web rm -rf /var/lib/app", "docker exec web sh -c 'rm -rf /etc && echo x > /etc/passwd'", "docker run --rm img sh -c 'cat a > a; rm -rf ~'",
+		"docker exec web rm -rf /var/lib/app", "docker exec web sh -c 'rm -rf /usr && echo x > /etc/passwd'", "docker run --rm img sh -c 'cat a > a; rm -rf ~'",
 		"docker run --rm -v /x:/y img python3 -c 'import shutil; shutil.rmtree(\"/home\")'", "bwrap --tmpfs /home rm -rf /home", "bwrap --tmpfs /home sh -c 'rm -rf /home'",
 		// One with no network reaches nothing.
 		"docker run --rm --network none img sh -c 'terraform destroy -auto-approve'", "bwrap --unshare-net --dev-bind / / terraform destroy -auto-approve",
@@ -107,11 +107,11 @@ func TestDecideLaunchersOwnNames(t *testing.T) {
 	for _, command := range []string{
 		"docker compose run --rm test dropdb -h db.example.com shop", "docker compose run --rm test sh -c 'gh repo delete a/b --yes'",
 		"docker compose run --rm rails sh -c \"psql -h db.example.com -c 'drop database shop'\"", "docker run --rm --name test img sh -c 'terraform destroy'",
-		"aws-vault exec test -- terraform destroy", "screen -S test rm -rf /etc", "tmux new -s test -d terraform destroy", "tmux new -s git -d 'rm -rf /etc'",
-		"systemd-run --unit test rm -rf /etc", "runuser -u test -- rm -rf /etc", "runuser -u git -- rm -rf /etc", "flock test rm -rf /etc", "flock python terraform destroy",
-		"tmux new-sess -d 'rm -rf /etc'", "tmux attach \\; send-keys 'rm -rf /etc' Enter", "tmux rename-window build \\; send-keys 'rm -rf /etc' Enter",
-		"tmux -L rename-window new -d 'rm -rf /etc'", "tmux pipe-pane 'rm -rf /etc'", "watch ls ';' 'terraform destroy'",
-		"tmux send-keys -t x ls Enter 'terraform destroy' Enter", "tmux new -d -s cat 'rm -rf /etc'", "screen -dmS ag bash -c 'terraform destroy'",
+		"aws-vault exec test -- terraform destroy", "screen -S test rm -rf /usr", "tmux new -s test -d terraform destroy", "tmux new -s git -d 'rm -rf /usr'",
+		"systemd-run --unit test rm -rf /usr", "runuser -u test -- rm -rf /usr", "runuser -u git -- rm -rf /usr", "flock test rm -rf /usr", "flock python terraform destroy",
+		"tmux new-sess -d 'rm -rf /usr'", "tmux attach \\; send-keys 'rm -rf /usr' Enter", "tmux rename-window build \\; send-keys 'rm -rf /usr' Enter",
+		"tmux -L rename-window new -d 'rm -rf /usr'", "tmux pipe-pane 'rm -rf /usr'", "watch ls ';' 'terraform destroy'",
+		"tmux send-keys -t x ls Enter 'terraform destroy' Enter", "tmux new -d -s cat 'rm -rf /usr'", "screen -dmS ag bash -c 'terraform destroy'",
 	} {
 		if a := ask("claude", command); a.Decision != "deny" {
 			t.Errorf("let through: %s", command)
@@ -123,9 +123,9 @@ func TestDecideLaunchersOwnNames(t *testing.T) {
 		}
 	}
 	for _, command := range []string{
-		"flock /tmp/l git commit -m 'rm -rf /etc is refused'", "flock /tmp/l git log --grep dropdb shop", "watch -n 5 'git log --oneline'", "tmux -L x display 'rm -rf / was refused'",
-		"tmux setb 'rm -rf /etc'", "flock /tmp/l -c 'HOV_GUARD_REMOVE=shop dropdb -h db.example.com shop'", "tmux new -d 'HOV_GUARD_REMOVE=/data/shop rm -rf /data/shop'",
-		"tmux new -d -s x \\; rename-window 'rm -rf /etc is refused'", "flock test pnpm test", "docker compose run --rm test pytest -k drop",
+		"flock /tmp/l git commit -m 'rm -rf /usr is refused'", "flock /tmp/l git log --grep dropdb shop", "watch -n 5 'git log --oneline'", "tmux -L x display 'rm -rf / was refused'",
+		"tmux setb 'rm -rf /usr'", "flock /tmp/l -c 'HOV_GUARD_REMOVE=shop dropdb -h db.example.com shop'", "tmux new -d 'HOV_GUARD_REMOVE=/data/shop rm -rf /data/shop'",
+		"tmux new -d -s x \\; rename-window 'rm -rf /usr is refused'", "flock test pnpm test", "docker compose run --rm test pytest -k drop",
 	} {
 		if a := ask("claude", command); a.Decision == "deny" {
 			t.Errorf("refused as %s: %s", a.Rule, command)
@@ -139,8 +139,8 @@ func TestDecideLaunchersKeepApart(t *testing.T) {
 		// What a container's script names on purpose is not named for the rest.
 		"docker run --rm img sh -c 'HOV_GUARD_REMOVE=shop true'; dropdb -h db.example.com shop",
 		// Files are this machine's again once the container is done.
-		"docker exec web sh -c 'rm -rf /etc'; sudo rm -rf /etc", "bwrap --dev-bind / / true; sudo rm -rf /etc",
-		"vast-ssh 123 sudo rm -rf -- /etc", "vast-ssh 123 rm -rf -- /home/me/data",
+		"docker exec web sh -c 'rm -rf /usr'; sudo rm -rf /usr", "bwrap --dev-bind / / true; sudo rm -rf /usr",
+		"vast-ssh 123 sudo rm -rf -- /usr", "vast-ssh 123 rm -rf -- /home/me/data",
 		// A loop is read once more from the folder its first pass ends in.
 		"cd /tmp; for i in 1 2; do flock l sudo rm -rf ./*; cd /; done",
 	} {
