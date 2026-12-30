@@ -294,8 +294,19 @@ func sessionFolder(session string) string {
 	return filepath.Join(data, "sessions", session)
 }
 
+// pathLine puts the stand-ins first on PATH. Claude Code then puts a folder with an rm of its
+// own ahead of them, which hands on to the rm behind the last place that folder has on PATH. A
+// session started from the shell of another one inherits such a place behind the stand-ins, so
+// those go.
 func pathLine(folder string) string {
-	return "export PATH=" + quoted(filepath.Join(folder, links)) + `:"$PATH"` + "\n"
+	return `_hov_guard_left=$PATH: _hov_guard_path=
+while [ -n "$_hov_guard_left" ]; do
+  case ${_hov_guard_left%%:*} in */rm-guard/*) ;; *) _hov_guard_path=$_hov_guard_path:${_hov_guard_left%%:*} ;; esac
+  _hov_guard_left=${_hov_guard_left#*:}
+done
+export PATH=` + quoted(filepath.Join(folder, links)) + `"$_hov_guard_path"
+unset _hov_guard_left _hov_guard_path
+`
 }
 
 // startSession sets the folder up for the session that is starting, resuming or was just
