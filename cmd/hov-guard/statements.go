@@ -27,6 +27,8 @@ var (
 var (
 	dollars = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
 	builds  = regexp.MustCompile(`(?i)^\s*(?:drop\s+(?:table|schema)|truncate)\b`) // a statement that a block puts together
+	begun   = regexp.MustCompile(`^\s*(?:/\*[^*]*\*/\s*)?[(\pL]`)                  // the start of any statement
+	openEnd = regexp.MustCompile(`;\s*(?:%|$)`)                                    // and of the next one
 )
 
 // What a statement does to the data that is there.
@@ -56,6 +58,18 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 	// What a transaction does is held back until it is clear whether it is undone.
 	open, before := false, sqlNoLoss
 	var stmt []string
+	// executes reports a removal in a string of an EXECUTE. Once its first one has begun another
+	// statement, the later ones are only parts of that; behind USING they are values, and behind
+	// = or <> something to compare with.
+	handed := false
+	executes := func(text string) bool {
+		if !block || handed || len(stmt) == 0 || stmt[0] != "EXECUTE" || slices.Contains([]string{"=", ">"}, stmt[len(stmt)-1]) {
+			return false
+		}
+		first := !slices.ContainsFunc(stmt[1:], func(word string) bool { return word != "(" && word != "FORMAT" && word != "CONCAT" })
+		handed = first && begun.MatchString(text) && !openEnd.MatchString(text)
+		return builds.MatchString(text)
+	}
 	for {
 		text = strings.TrimLeft(text, " \n\t\r\f")
 		switch {
@@ -101,7 +115,7 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 						}
 					}
 				}
-				stmt = stmt[:0]
+				stmt, handed = stmt[:0], false
 			}
 			if ended {
 				ended = false
@@ -138,7 +152,7 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 				}
 				text = text[1:]
 			}
-			if block && quote == '\'' && runsNext(stmt) && builds.MatchString(whole[:len(whole)-len(text)]) {
+			if quote == '\'' && executes(whole[:len(whole)-len(text)-1]) {
 				return sqlRemoval
 			}
 			if quote == '\'' || mysql && quote == '"' {
@@ -174,7 +188,7 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 			if !ok {
 				return found
 			}
-			if block && runsNext(stmt) && builds.MatchString(body) {
+			if executes(body) {
 				return sqlRemoval
 			}
 			if len(stmt) > 0 && stmt[0] == "DO" {
@@ -201,8 +215,10 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 					}
 				case "END":
 					cases = max(0, cases-1)
+				case "USING": // not the one of a JOIN in brackets
+					handed = handed || strings.Count(strings.Join(stmt, ""), "(") == strings.Count(strings.Join(stmt, ""), ")")
 				case "BEGIN", "THEN", "ELSE", "LOOP":
-					if cases == 0 && (len(stmt) == 0 || stmt[0] != "MERGE") { // MERGE ... WHEN MATCHED THEN UPDATE
+					if cases == 0 && (len(stmt) == 0 || stmt[0] != "MERGE" && stmt[0] != "WITH") { // MERGE ... WHEN MATCHED THEN UPDATE
 						ended, text = true, rest
 						continue
 					}
@@ -214,9 +230,6 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 		}
 	}
 }
-
-// runsNext reports a statement of a block that runs the string that comes next.
-func runsNext(s []string) bool { return len(s) > 0 && s[0] == "EXECUTE" && !slices.Contains(s, "?") }
 
 // filterUnread reports a DELETE or an UPDATE that has its WHERE in a variable, as far as can be told.
 func filterUnread(s []string) bool {
