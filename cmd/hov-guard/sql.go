@@ -123,7 +123,7 @@ const removesData = "The database client was given a DROP, TRUNCATE or unfiltere
 // Ask only the SQL consumer about this invocation. In particular, neither
 // an unknown input nor an unrelated Docker loss is grounds for refusal.
 // It gives how many of the last words are a command that runs inside a container.
-func (d *decider) database(run running, input shellInputData, sh *shell) (inside int) {
+func (d *decider) database(st *syntax.Stmt, run running, input shellInputData, sh *shell) (inside int) {
 	if run.piped { // xargs consumes the input itself and builds a new argv.
 		return 0
 	}
@@ -147,9 +147,16 @@ func (d *decider) database(run running, input shellInputData, sh *shell) (inside
 	} else {
 		a.sql(run.name, args, input)
 	}
-	d.lost(a)
+	var way []string
+	saved := !a.leaves && d.isSaved(st, sh)
+	if !saved {
+		if !a.leaves {
+			way = d.saveFirst(st, sh)
+		}
+		d.lost(a, way)
+	}
 	if a.far {
-		d.handedSQL(run, a, input, sh)
+		d.handedSQL(run, a, input, sh, way, saved)
 	}
 	if len(a.inside) > 0 {
 		d.served(run, a.inside, a.fed, d.remotely())
@@ -159,13 +166,13 @@ func (d *decider) database(run running, input shellInputData, sh *shell) (inside
 
 // handedSQL judges what a client on another machine's database is given in a file, and what the
 // command in front of the pipe writes for it. A migration is meant to change tables.
-func (d *decider) handedSQL(run running, a assessment, input shellInputData, sh *shell) {
+func (d *decider) handedSQL(run running, a assessment, input shellInputData, sh *shell, way []string, saved bool) {
 	files := a.reads
 	if a.streams {
-		if input.pipe != nil {
+		if input.pipe != nil && !saved {
 			from := sh.written(input.pipe)
 			if cleanDump.MatchString(from) || isSQLClient(strings.TrimSpace(first(from))) && writesSQL.MatchString(from) {
-				d.statement(sqlRemoval)
+				d.statement(sqlRemoval, way)
 				return
 			}
 		}
@@ -173,7 +180,12 @@ func (d *decider) handedSQL(run running, a assessment, input shellInputData, sh 
 	}
 	for _, file := range files {
 		for _, text := range d.sqlTexts(run.cwd, file) {
-			d.statement(sqlLoss(text, run.name, true))
+			if elsewhere := connects.MatchString(text) || dropsDatabase.MatchString(text); saved && !elsewhere {
+				continue
+			} else if elsewhere {
+				way = nil
+			}
+			d.statement(sqlLoss(text, run.name, true), way)
 		}
 	}
 }
@@ -217,19 +229,23 @@ func (d *decider) boxed(st *syntax.Stmt, c *syntax.CallExpr, run running, words 
 	d.program(st, c, run.args[at:], run.raw[at:], running{cwd: in.cwd, away: run.away, boxed: true, inside: true}, &in)
 }
 
-// lost refuses what the reading of a database client found.
-func (d *decider) lost(a assessment) {
+// lost refuses what the reading of a database client found. way is the way past it, if any.
+func (d *decider) lost(a assessment, way []string) {
 	if slices.Contains(a.Loss, "sql") {
-		d.statement(sqlRemoval)
+		d.statement(sqlRemoval, way)
 	} else if slices.Contains(a.Loss, ruleRows) {
-		d.statement(sqlEveryRow)
+		d.statement(sqlEveryRow, way)
 	}
 }
 
 // statement refuses SQL for what it does to the data that is there.
-func (d *decider) statement(does loss) {
+func (d *decider) statement(does loss, way []string) {
 	switch does {
 	case sqlRemoval:
+		if way != nil {
+			d.refuse(answer{Rule: "sql"}, append([]string{unwritten, "The database client was given a DROP, TRUNCATE or unfiltered DELETE."}, way...)...)
+			return
+		}
 		d.refuse(answer{Rule: "sql", Fixed: true}, unwritten, removesData, askFirst)
 	case sqlEveryRow:
 		d.refuse(answer{Rule: ruleRows}, unwritten,
@@ -387,6 +403,7 @@ func (a *assessment) sql(tool string, args []string, input shellInputData) {
 		queries = append(queries, input.text())
 	}
 	a.streams = stdin
+	a.leaves = slices.ContainsFunc(queries, func(query string) bool { return connects.MatchString(query) || dropsDatabase.MatchString(query) })
 	a.far = tool != "sqlite3" && (far || filed && !named || a.sent != nil && a.sent(named))
 	// A throwaway SQLite main database is not durable. An ATTACH can
 	// still put persistent tables in reach of the same invocation.

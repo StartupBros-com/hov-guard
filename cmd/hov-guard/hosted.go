@@ -64,7 +64,7 @@ func (d *decider) hosted(run running, t aim, input shellInputData) {
 		}
 	case "db query":
 		if t.remote {
-			d.statement(sqlLoss(strings.Join(append(operands, input.text()), "\n;"), "psql", true))
+			d.statement(sqlLoss(strings.Join(append(operands, input.text()), "\n;"), "psql", true), nil)
 		}
 	case "storage rm":
 		switch {
