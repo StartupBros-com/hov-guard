@@ -6,9 +6,12 @@ import (
 	"strings"
 )
 
-// ownLine is a line for psql itself that changes neither the server nor what is read next. Every
-// dump has \restrict near its top since August 2025.
-var ownLine = regexp.MustCompile(`^\\(?:restrict|unrestrict|set|unset|echo|qecho|warn|timing|pset|x|t|a|encoding|if|elif|else|endif|d\w*)\b[^\\\n]*(?:\n|$)`)
+// ownLine is a line for psql itself, after which the SQL goes on. It may open another database or
+// run a file. Every dump has \restrict near its top since August 2025.
+var ownLine = regexp.MustCompile(`^\\(?:(?:restrict|unrestrict|set|unset|echo|qecho|warn|timing|pset|x|t|a|encoding|if|elif|else|endif|d\w*|c|connect|conninfo|i|ir|include|include_relative|o|out|cd|l|prompt|password)\b[^\\\n]*|![^\n]*)(?:\n|$)`)
+
+// sends is how psql's own commands end a statement in place of the semicolon.
+var sends = regexp.MustCompile(`^\\(?:g\w*|crosstabview|watch|;)[^\n;]*`)
 
 // copyLine copies rows between a table and a file of the client. It ends with its line, and
 // not at a semicolon. A query in it can do more than read, so that one is left alone.
@@ -23,8 +26,7 @@ var (
 // A string between $$ and $$, or $body$ and $body$: what a function or a DO block runs.
 var (
 	dollars = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
-	inBlock = regexp.MustCompile(`(?i)\b(?:begin|then|else|loop)\b`) // a statement can follow without a semicolon
-	builds  = regexp.MustCompile(`(?i)\bexecute\s+(?:format\s*\(\s*)?'\s*(?:drop\s+(?:table|schema)|truncate)\b`)
+	builds  = regexp.MustCompile(`(?i)^\s*(?:drop\s+(?:table|schema)|truncate)\b`) // a statement that a block puts together
 )
 
 // What a statement does to the data that is there.
@@ -41,7 +43,12 @@ const (
 // strings or bulk input. Non-matches remain review, not a read-only verdict.
 //
 // A temporary table holds nothing but what the same script put there.
-func sqlLoss(text, tool string, strict bool) (found loss) {
+func sqlLoss(text, tool string, strict bool) loss { return statementLoss(text, tool, strict, false) }
+
+// statementLoss does that. In a block, such as the body of a DO, a statement can also follow a
+// BEGIN, a THEN, an ELSE or a LOOP, and EXECUTE runs a string.
+func statementLoss(text, tool string, strict, block bool) (found loss) {
+	cases := 0 // CASE ... END in a value has a THEN and an ELSE too
 	var made []string
 	mysql := tool == "mysql" || tool == "mariadb"
 	inDefinition := false
@@ -52,6 +59,7 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 		text = strings.TrimLeft(text, " \n\t\r\f")
 		switch {
 		case text == "" || text[0] == ';':
+			cases = 0
 			if len(stmt) > 0 {
 				if stmt[0] == "COPY" || stmt[0] == "DELIMITER" {
 					return found
@@ -111,6 +119,7 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 		case strings.ContainsRune("'\"`", rune(text[0])):
 			quote := text[0]
 			text = text[1:]
+			whole := text
 			for {
 				end := strings.IndexByte(text, quote)
 				if end < 0 || strings.ContainsAny(text[:end], `\`) {
@@ -121,6 +130,9 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 					break
 				}
 				text = text[1:]
+			}
+			if block && quote == '\'' && runsNext(stmt) && builds.MatchString(whole[:len(whole)-len(text)]) {
+				return sqlRemoval
 			}
 			if quote == '\'' || mysql && quote == '"' {
 				stmt = append(stmt, "?")
@@ -135,6 +147,8 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 			stmt, text = append(stmt, text[:n]), text[n:]
 		case strict && tool == "psql" && len(stmt) == 0 && ownLine.MatchString(text): // \set ON_ERROR_STOP on
 			_, text, _ = strings.Cut(text, "\n")
+		case strict && tool == "psql" && len(stmt) > 0 && sends.MatchString(text):
+			text = ";" + text[len(sends.FindString(text)):]
 		case strict && tool == "psql" && len(stmt) == 0 && copyLine.MatchString(text):
 			line, rest, _ := strings.Cut(text, "\n")
 			if more := line[len(copyMore.FindString(line)):]; more != line && !blank.MatchString(more) {
@@ -153,11 +167,11 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 			if !ok {
 				return found
 			}
+			if block && runsNext(stmt) && builds.MatchString(body) {
+				return sqlRemoval
+			}
 			if len(stmt) > 0 && stmt[0] == "DO" {
-				does := sqlLoss(inBlock.ReplaceAllString(body, ";"), tool, strict)
-				if builds.MatchString(body) {
-					does = sqlRemoval
-				}
+				does := statementLoss(body, tool, strict, true)
 				if does == sqlRemoval && !open {
 					return does
 				}
@@ -171,11 +185,30 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 			for i < len(text) && (sqlLetter(text[i]) || text[i] >= '0' && text[i] <= '9' || text[i] == '$' && strict && tool == "psql") {
 				i++
 			}
-			stmt, text = append(stmt, strings.ToUpper(text[:i])), text[i:]
+			word, rest := strings.ToUpper(text[:i]), text[i:]
+			if block {
+				switch word {
+				case "CASE":
+					cases++
+				case "END":
+					cases = max(0, cases-1)
+				case "BEGIN", "THEN", "ELSE", "LOOP":
+					if cases == 0 {
+						text = ";" + rest
+						continue
+					}
+				}
+			}
+			stmt, text = append(stmt, word), rest
 		default:
 			stmt, text = append(stmt, text[:1]), text[1:]
 		}
 	}
+}
+
+// runsNext reports a statement of a block that runs the string that comes next.
+func runsNext(s []string) bool {
+	return slices.Equal(s, []string{"EXECUTE"}) || slices.Equal(s, []string{"EXECUTE", "FORMAT", "("})
 }
 
 // temporary gives the name of the temporary table that a statement makes. One that lasts is

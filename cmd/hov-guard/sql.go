@@ -112,6 +112,23 @@ func harmlessStart(words []*syntax.Word, i int) string {
 }
 
 var (
+	varName = regexp.MustCompile(`\$\w+`)
+	// SQL that removes a whole table, whatever its name is. A WHERE can be in a variable too.
+	removesNamed = regexp.MustCompile(`(?i)(?:^|;)\s*(?:truncate\s|drop\s+(?:table|schema|database)\s|delete\s+from\s+[\w."$]+\s*(?:;|$))`)
+)
+
+// removalOf gives SQL such as TRUNCATE $t, with a name in place of each variable.
+func removalOf(w *syntax.Word, sh *shell) string {
+	if !fixedText(w.Parts, true, sh) {
+		return ""
+	}
+	if text := asWritten(w.Parts, sh); removesNamed.MatchString(text) {
+		return varName.ReplaceAllString(text, "unread")
+	}
+	return ""
+}
+
+var (
 	// A dump that drops each table before it makes it again.
 	cleanDump = regexp.MustCompile(`\bpg_dump(?:all)?\b[^|;&]*\s(?:--clean\b|-[A-Za-z]*c)`)
 	// SQL that a query writes out for a client to run: SELECT format('DROP TABLE %I', ...).
@@ -134,6 +151,10 @@ func (d *decider) database(st *syntax.Stmt, run running, input shellInputData, s
 			args[i] = arg.text
 		} else if start := harmlessStart(run.raw, i); start != "" {
 			args[i] = start + "x"
+		} else if i < len(run.raw) {
+			if text := removalOf(run.raw[i], sh); text != "" {
+				args[i] = text
+			}
 		}
 	}
 	a := assessment{strictSQL: true, scratch: func(file string) bool {
@@ -147,16 +168,15 @@ func (d *decider) database(st *syntax.Stmt, run running, input shellInputData, s
 	} else {
 		a.sql(run.name, args, input)
 	}
-	var way []string
-	saved := !a.leaves && d.isSaved(st, sh)
-	if !saved {
-		if !a.leaves {
+	if !d.isSaved(st, run, sh) {
+		var way []string
+		if !a.leaves && (run.name == "psql" || slices.ContainsFunc(args, func(arg string) bool { return path.Base(arg) == "psql" })) {
 			way = d.saveFirst(st, sh)
 		}
 		d.lost(a, way)
-	}
-	if a.far {
-		d.handedSQL(run, a, input, sh, way, saved)
+		if a.far {
+			d.handedSQL(run, a, input, sh, way)
+		}
 	}
 	if len(a.inside) > 0 {
 		d.served(run, a.inside, a.fed, d.remotely())
@@ -166,10 +186,10 @@ func (d *decider) database(st *syntax.Stmt, run running, input shellInputData, s
 
 // handedSQL judges what a client on another machine's database is given in a file, and what the
 // command in front of the pipe writes for it. A migration is meant to change tables.
-func (d *decider) handedSQL(run running, a assessment, input shellInputData, sh *shell, way []string, saved bool) {
+func (d *decider) handedSQL(run running, a assessment, input shellInputData, sh *shell, way []string) {
 	files := a.reads
 	if a.streams {
-		if input.pipe != nil && !saved {
+		if input.pipe != nil {
 			from := sh.written(input.pipe)
 			if cleanDump.MatchString(from) || isSQLClient(strings.TrimSpace(first(from))) && writesSQL.MatchString(from) {
 				d.statement(sqlRemoval, way)
@@ -180,9 +200,7 @@ func (d *decider) handedSQL(run running, a assessment, input shellInputData, sh 
 	}
 	for _, file := range files {
 		for _, text := range d.sqlTexts(run.cwd, file) {
-			if elsewhere := connects.MatchString(text) || dropsDatabase.MatchString(text); saved && !elsewhere {
-				continue
-			} else if elsewhere {
+			if connects.MatchString(text) || dropsDatabase.MatchString(text) {
 				way = nil
 			}
 			d.statement(sqlLoss(text, run.name, true), way)

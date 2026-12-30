@@ -217,6 +217,9 @@ func (w Where) scratch(path string) bool {
 // Temporary reports a path this package takes for scratch.
 func (w Where) Temporary(path string) bool { return w.scratch(path) }
 
+// Whole reports a folder of the system that is gone as well when everything in it is.
+func Whole(path string) bool { return systemWhole[path] }
+
 // What a folder is to Git.
 const (
 	plain  = iota // nothing, or a .git this check does not take for a repository

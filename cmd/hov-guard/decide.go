@@ -120,22 +120,22 @@ type decider struct {
 	jobs     []job               // judgements that search the disk, put off until the command is read
 	cleared  []keep.Verdict      // refusals an override in the command let through
 	refusal  atomic.Pointer[answer]
-	launched map[*syntax.Word]bool       // the words judged as the program of a launcher
-	box      bool                        // the commands read now run in a container: none of its files are here
-	within   *container                  // but for the ones it was given
-	cells    bool                        // Python and JavaScript code comes from cells of omp, which have a shell of their own
-	native   bool                        // the command was typed in PowerShell itself, with no shell in between
-	brings   bool                        // the stand-ins are on PATH only for a command that brings them
-	calls    atomic.Bool                 // this one runs a script that names a program with one
-	saves    atomic.Bool                 // and one that keeps settings for good, PATH maybe
-	unsure   atomic.Bool                 // it deletes a folder that the text does not tell
-	missing  atomic.Bool                 // a shell is given a script that cannot be read
-	blind    atomic.Bool                 // code runs that is not written in the command, see unseen.go
-	wrote    map[string][]string         // the files the command has written out itself, and what may be in them
-	codeRead atomic.Int64                // how much code and SQL has been read from files
-	hears    chan heard                  // takes in the scripts the command runs, nil when nobody asks for them
-	scripts  atomic.Int64                // how much of its scripts has been read
-	saved    map[*syntax.Stmt]*pgAddress // the database that the line has saved when it comes to this part, see saved.go
+	launched map[*syntax.Word]bool    // the words judged as the program of a launcher
+	box      bool                     // the commands read now run in a container: none of its files are here
+	within   *container               // but for the ones it was given
+	cells    bool                     // Python and JavaScript code comes from cells of omp, which have a shell of their own
+	native   bool                     // the command was typed in PowerShell itself, with no shell in between
+	brings   bool                     // the stand-ins are on PATH only for a command that brings them
+	calls    atomic.Bool              // this one runs a script that names a program with one
+	saves    atomic.Bool              // and one that keeps settings for good, PATH maybe
+	unsure   atomic.Bool              // it deletes a folder that the text does not tell
+	missing  atomic.Bool              // a shell is given a script that cannot be read
+	blind    atomic.Bool              // code runs that is not written in the command, see unseen.go
+	wrote    map[string][]string      // the files the command has written out itself, and what may be in them
+	codeRead atomic.Int64             // how much code and SQL has been read from files
+	hears    chan heard               // takes in the scripts the command runs, nil when nobody asks for them
+	scripts  atomic.Int64             // how much of its scripts has been read
+	saved    map[*syntax.Stmt]savedIn // the database that the script has saved when it comes to this part, see saved.go
 	// open is true until everything the stand-in will not check again has been judged.
 	open atomic.Bool
 }
@@ -446,6 +446,8 @@ func (d *decider) script(text string, sh *shell) {
 	}
 	d.settle(file)
 	d.noteDisks(file)
+	defer func(was map[*syntax.Stmt]savedIn) { d.saved = was }(d.saved)
+	d.saved = savedParts(file, sh)
 	d.stmts(file.Stmts, sh)
 }
 
@@ -577,15 +579,8 @@ func (d *decider) stmt(st *syntax.Stmt, sh *shell) {
 			parts := append(chain(c.X), c.Y)
 			d.stmt(parts[0], sh)
 			d.branch(sh, func(in *shell) {
-				var saved *pgAddress
-				for i, part := range parts[1:] {
+				for _, part := range parts[1:] {
 					in.worked()
-					if saved = d.keepsFor(parts[i], saved, in); saved != nil {
-						if d.saved == nil {
-							d.saved = map[*syntax.Stmt]*pgAddress{}
-						}
-						d.saved[part] = saved
-					}
 					d.stmt(part, in)
 				}
 			})
@@ -2022,7 +2017,11 @@ func place(run running, operands []word, dots bool) (placed []string, unknown in
 			unknown++
 		case !ok:
 		case o.all:
-			placed = append(placed, matching(full, "*")...)
+			names := matching(full, "*")
+			if len(names) == 0 && keep.Whole(full) { // only root can look into /root
+				names = []string{full}
+			}
+			placed = append(placed, names...)
 		default:
 			if !dots && dotted(o.text) {
 				continue
