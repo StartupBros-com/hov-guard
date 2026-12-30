@@ -33,7 +33,7 @@ start=$(jq -cn --arg d "$(native "$tmp/project")" '{hook_event_name: "SessionSta
 
 check 'a session starts without a word' 'exit 0' "$(run SessionStart data "$start")"
 check 'and has unpacked one program' 1 "$(find "$tmp/data" -name 'hov-guard*' -type f -path "*/$version-*" | wc -l | tr -d ' ')"
-check 'scripts of the session find its rm' yes "$(. "$tmp/env/sessionstart-hook-1.sh" && case $(command -v rm) in */data/sessions/s/bin/rm) echo yes ;; esac)"
+check 'scripts of the session find its rm' /data/sessions/s/bin/rm "$(. "$tmp/env/sessionstart-hook-1.sh" && command -v rm | sed 's|.*/data/|/data/|')"
 for command in 'ls -la' 'npm test' 'sh clean.sh x' 'for d in a b; do rm -rf "$d"; done' 'rm -rf build'; do
   check "it lets run, without a word: $command" 'exit 0' "$(run PreToolUse data "$(typed "$command")")"
 done
