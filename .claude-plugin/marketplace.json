@@ -1,0 +1,19 @@
+{
+  "name": "hov-guard-codex",
+  "owner": {
+    "name": "House of Vibe",
+    "url": "https://houseofvibe.ai"
+  },
+  "plugins": [
+    {
+      "name": "hov-guard",
+      "description": "Stops an agent from destroying what you can't get back: your home folder, a server, a database. Saves what git throws away and small files git doesn't hold, such as .env. Everyday work goes straight through. It prevents accidents; it is not a sandbox.",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/StartupBros-com/hov-guard.git",
+        "path": "plugin",
+        "sha": "754e8832f78cf3bf7b4d88385f7c7e4da1235926"
+      }
+    }
+  ]
+}
