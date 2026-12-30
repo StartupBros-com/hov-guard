@@ -129,10 +129,11 @@ func harmlessStart(words []*syntax.Word, i int) string {
 // changesSQL is what an argument has to hold to be read although a part of it is not known.
 var changesSQL = regexp.MustCompile(`(?i)\b(?:truncate|drop|delete|alter|update)\s`)
 
-// unread is the name that SQL gets where only the shell can say what stands there.
-const unread = "unread"
+// unread is the name that SQL gets where only the shell can say what stands there. No table or
+// column is called that.
+const unread = "HOV_GUARD_UNREAD"
 
-// withUnread gives a word with that in it: TRUNCATE orders_$day is TRUNCATE orders_unread.
+// withUnread gives a word with that in it: TRUNCATE orders_$day is TRUNCATE orders_HOV_GUARD_UNREAD.
 func withUnread(parts []syntax.WordPart) string {
 	var text strings.Builder
 	for _, part := range parts {

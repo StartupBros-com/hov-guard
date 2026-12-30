@@ -202,7 +202,7 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 				case "END":
 					cases = max(0, cases-1)
 				case "BEGIN", "THEN", "ELSE", "LOOP":
-					if cases == 0 {
+					if cases == 0 && (len(stmt) == 0 || stmt[0] != "MERGE") { // MERGE ... WHEN MATCHED THEN UPDATE
 						ended, text = true, rest
 						continue
 					}
@@ -216,7 +216,7 @@ func statementLoss(text, tool string, strict, block bool) (found loss) {
 }
 
 // runsNext reports a statement of a block that runs the string that comes next.
-func runsNext(s []string) bool { return len(s) > 0 && s[0] == "EXECUTE" }
+func runsNext(s []string) bool { return len(s) > 0 && s[0] == "EXECUTE" && !slices.Contains(s, "?") }
 
 // filterUnread reports a DELETE or an UPDATE that has its WHERE in a variable, as far as can be told.
 func filterUnread(s []string) bool {
@@ -224,7 +224,7 @@ func filterUnread(s []string) bool {
 		return false
 	}
 	for i := 2; i < len(s); i++ {
-		if s[i] == "UNREAD" && !slices.Contains([]string{"FROM", "ONLY", ".", "=", ","}, s[i-1]) {
+		if s[i] == unread && !slices.Contains([]string{"FROM", "ONLY", ".", "=", ","}, s[i-1]) {
 			return true
 		}
 	}
@@ -342,7 +342,7 @@ func destructiveStatement(s []string, tool string, strict bool) bool {
 			}
 			target = target[2:]
 		}
-		if s[1] == "DATABASE" && forTests(strings.ReplaceAll(target[0], "UNREAD", "1")) {
+		if s[1] == "DATABASE" && forTests(strings.ReplaceAll(target[0], unread, "1")) {
 			return false
 		}
 		if len(target) == 5 && s[1] == "DATABASE" && strings.Join(target[1:], " ") == "WITH ( FORCE )" {

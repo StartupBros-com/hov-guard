@@ -80,7 +80,7 @@ func TestTablesGoAfterACopy(t *testing.T) {
 	}
 	for _, cmd := range []string{
 		`D=/tmp/x; test ! -e "$D.dump" && pg_dump -Fc "$DATABASE_URL" > "$D.dump" && test -s "$D.dump" && ` + empty, `pushd /tmp; ` + strings.ReplaceAll(save, "~/", "") + empty,
-		`command trap 'rm x' EXIT; ` + save + empty, `builtin trap 'rm x' EXIT; ` + save + empty, `\trap 'rm x' EXIT; ` + save + empty, `HOME=/tmp; ` + save + empty, `export HOME=/tmp; ` + save + empty,
+		`command trap 'rm x' EXIT; ` + save + empty, `builtin trap 'rm x' EXIT; ` + save + empty, `\trap 'rm x' EXIT; ` + save + empty, `HOME=/tmp; ` + save + empty, `export HOME=/tmp; ` + save + empty, `printf -v HOME /tmp; ` + save + empty, `read HOME <<< /tmp; ` + save + empty,
 		save + client + ` -c "\c other" -c "TRUNCATE orders"`, save + client + ` -c '\connect other' -c "TRUNCATE orders"`, save + client + ` -c "\i switch.sql" -c "TRUNCATE orders"`,
 		save + client + " <<'E'\n\\c other\nTRUNCATE orders;\nE", save + client + ` -f clean.sql -c "TRUNCATE orders"`,
 		save + client + ` -c "DROP DATABASE shop"`, save + client + ` -c "DROP /* x */ DATABASE shop"`, save + client + ` -c "DROP DATABASE other" -c "TRUNCATE orders"`,

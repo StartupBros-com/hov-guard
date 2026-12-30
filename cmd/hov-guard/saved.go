@@ -396,7 +396,7 @@ func savedParts(file *syntax.File, sh *shell) map[*syntax.Stmt]savedIn {
 		case *syntax.CallExpr:
 			for _, w := range n.Args {
 				switch strings.ReplaceAll(asWritten(w.Parts, sh), `\`, "") { // also behind command or builtin
-				case "trap", "alias", "eval":
+				case "trap", "alias", "eval", "HOME":
 					trusted = false
 				}
 			}
