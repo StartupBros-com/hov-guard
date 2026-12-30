@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # release/check.sh compares with the tag of the version
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # TestIncidentInAThrowawayRoot really removes files, so it runs only in a root that
+      # bubblewrap builds from nothing. HOV_GUARD_TEST_NEEDS_ROOT=1 makes "could not build
+      # the root" a failure, so that a run is never a pass that did not happen.
+      - name: bubblewrap
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends bubblewrap
+          bwrap --unshare-all --ro-bind /usr /usr --symlink usr/bin /bin \
+            --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+            --proc /proc --dev /dev --tmpfs /tmp --tmpfs /home /usr/bin/true ||
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          echo HOV_GUARD_TEST_NEEDS_ROOT=1 >>"$GITHUB_ENV"
+      - name: The program
+        run: |
+          go vet ./...
+          go test ./...
+      - name: A session in Git Bash
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          go build -o "$RUNNER_TEMP/hov-guard.exe" ./cmd/hov-guard
+          bash tests/git-bash.sh "$RUNNER_TEMP/hov-guard.exe"
+      - name: The plugin
+        if: ${{ !cancelled() }}
+        run: |
+          bash tests/run.test.sh
+          node --test tests/omp.test.js
+      - name: The edition for Anthropic's plugin directory
+        if: ${{ !cancelled() }}
+        run: bash directory/test.sh
+      - name: The version and its programs
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: bash release/check.sh
+
+  release:
+    name: release
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: bash release/publish.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

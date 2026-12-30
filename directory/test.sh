@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test.sh [<edition>]: starts the hooks of the edition as Claude Code does. Without a folder
-# that holds a built one, it builds one from HEAD.
+# that holds a built one, it builds one from this checkout.
 set -euo pipefail
 cd "$(dirname "$0")"
 tmp=$(mktemp -d) || exit 1
@@ -15,7 +15,7 @@ case $(uname -s) in MINGW* | MSYS*)
   jq() { command jq --binary "$@"; } # or each line ends as Windows ends one
   ;;
 esac
-if [ -n "${1-}" ]; then cp -R "$1" "$tmp/plugin"; else bash build.sh "$tmp/plugin" HEAD; fi
+if [ -n "${1-}" ]; then cp -R "$1" "$tmp/plugin"; else bash build.sh "$tmp/plugin"; fi
 mkdir "$tmp/project" "$tmp/env" "$tmp/locked"
 printf '#!/bin/sh\nrm -rf "$1"\n' >"$tmp/project/clean.sh"
 version=$(cat "$tmp/plugin/VERSION")

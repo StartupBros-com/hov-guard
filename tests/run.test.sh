@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# hooks/run.sh with a stand-in for the program and for the release it comes from.
+# plugin/hooks/run.sh with a stand-in for the program and for the release it comes from.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../plugin"
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "${tmp:?}"' EXIT
 version=$(cat VERSION)
@@ -97,17 +97,17 @@ mv "$tmp/pins" "$tmp/plugin/hooks/programs.sha256"
 
 # Codex and omp
 turnoff() { sed -n 's/.*To turn the guard off: \([^"]*\).*/\1/p' | head -n 1; }
-check 'in Claude Code it says how to turn it off there' 'claude plugin disable hov-guard@hov' "$(run none empty --session-start '{}' | turnoff)"
-check 'in Codex' 'codex plugin remove hov-guard@hov' "$(PLUGIN_DATA="$tmp/none" run none empty --session-start '{}' | turnoff)"
-for market in hov-codex claude-community; do # as Codex and Claude Code keep them
+check 'in Claude Code it says how to turn it off there' 'claude plugin disable hov-guard@hov-guard' "$(run none empty --session-start '{}' | turnoff)"
+check 'in Codex' 'codex plugin remove hov-guard@hov-guard' "$(PLUGIN_DATA="$tmp/none" run none empty --session-start '{}' | turnoff)"
+for market in hov claude-community; do # as Codex and Claude Code keep them
   mkdir -p "$tmp/plugins/cache/$market/hov-guard" && cp -R "$tmp/plugin" "$tmp/plugins/cache/$market/hov-guard/1"
 done
-check 'in Codex, from the branch for it' 'codex plugin remove hov-guard@hov-codex' \
-  "$(CLAUDE_PLUGIN_DATA="$tmp/none" PLUGIN_DATA="$tmp/none" HOV_GUARD_DOWNLOADS="$files/empty" sh "$tmp/plugins/cache/hov-codex/hov-guard/1/hooks/run.sh" --session-start </dev/null | turnoff)"
+check 'in Codex, from the marketplace of hov-stack' 'codex plugin remove hov-guard@hov' \
+  "$(CLAUDE_PLUGIN_DATA="$tmp/none" PLUGIN_DATA="$tmp/none" HOV_GUARD_DOWNLOADS="$files/empty" sh "$tmp/plugins/cache/hov/hov-guard/1/hooks/run.sh" --session-start </dev/null | turnoff)"
 check 'in Claude Code, from another marketplace' 'claude plugin disable hov-guard@claude-community' \
   "$(CLAUDE_PLUGIN_DATA="$tmp/none" HOV_GUARD_DOWNLOADS="$files/empty" sh "$tmp/plugins/cache/claude-community/hov-guard/1/hooks/run.sh" --session-start </dev/null | turnoff)"
-check 'in omp' 'omp plugin uninstall hov-guard@hov' "$(HOV_GUARD_AGENT=omp run none empty --session-start '{}' | turnoff)"
-check 'and what a refusal says too' 'codex plugin remove hov-guard@hov' "$(PLUGIN_DATA="$tmp/none" run none empty --hook "$(typed 'rm -rf x')" | turnoff)"
+check 'in omp' 'omp plugin uninstall hov-guard@hov-guard' "$(HOV_GUARD_AGENT=omp run none empty --session-start '{}' | turnoff)"
+check 'and what a refusal says too' 'codex plugin remove hov-guard@hov-guard' "$(PLUGIN_DATA="$tmp/none" run none empty --hook "$(typed 'rm -rf x')" | turnoff)"
 
 # agy, which runs a command when its hook fails or says nothing that is JSON
 agy() { # <share folder> <release folder> <mode> <input>, with what an agent around it has set

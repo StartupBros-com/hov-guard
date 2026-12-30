@@ -1,7 +1,7 @@
 # Command guards, by what is left afterwards
 
 ```sh
-python3 tools/hov-guard/compare/compare.py
+python3 compare/compare.py
 ```
 
 It needs Linux on x86-64, `bubblewrap`, `git`, `sqlite3`, Go, and Node, and takes 4 to 30 minutes. It does not run as root. It downloads the guards below, checks them against their hashes, and builds hov-guard from this checkout. `--dcg` and `--guard` name programs you already have.
@@ -70,8 +70,8 @@ What gets past is mostly a database. No guard that reads a command can see that 
 A guard's own tests hold thousands of command lines with its verdict on each. `third.py` fetches them and takes that verdict as the label, whether we agree or not. None of them is in this repository. What takes nothing on the invented machine is left out.
 
 ```sh
-python3 tools/hov-guard/compare/third.py dcg > dcg.json              # or cc-safety-net
-python3 tools/hov-guard/compare/compare.py --cases dcg.json
+python3 compare/third.py dcg > dcg.json              # or cc-safety-net
+python3 compare/compare.py --cases dcg.json
 ```
 
 **DCG's.** 3,652 commands, of which 1,678 are ordinary by its verdict and 1,548 are dangerous and do something here. DCG's verdict covers more than loss: it also refuses what stops a service or changes a setting. So separate agents, who saw only the commands, sorted the 1,548 by what would be left.
