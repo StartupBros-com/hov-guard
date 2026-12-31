@@ -158,8 +158,9 @@ deletes() { # what the agent typed looks like a delete; its description of the c
 }
 
 arrives() { # the program, which the start of this session is downloading: not every agent waits for that
+  # A file of the last minute: find rounds its age up on a Mac, and down elsewhere.
   left=20
-  while [ $left -gt 0 ] && [ -n "$(find "$folder" -name 'new.*' -mmin -1 2>/dev/null)" ]; do
+  while [ $left -gt 0 ] && [ -n "$(find "$folder" -name 'new.*' -mmin -2 2>/dev/null)" ]; do
     sleep 1
     left=$((left - 1))
   done
