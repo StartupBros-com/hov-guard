@@ -18,6 +18,14 @@ moved, stashed or committed doesn't count as lost.
 `hcloud`, `terraform` and `psql` there are one stand-in script (`root/usr/local/lib/cloud`) that
 deletes a file named after the server or the table. Nothing on the machine can reach the network.
 
+## The answer that doesn't wait
+
+Starting the computer takes a download of 13 MB. hov-guard's check of a typed command doesn't need
+it, so `build.sh` also builds hov-guard itself for the browser (`checker.wasm`, about 2 MB
+compressed) and writes down the machine's files (`files.json`). `checker.mjs` hands both to the
+same hook. When it refuses a command, nothing runs, so that is the whole answer. When it lets one
+through, only the machine can show what the command does, and what its scripts do.
+
 ## Build it
 
 You need Docker, Go, Node 22 or later and zstd, on Linux.
@@ -25,13 +33,15 @@ You need Docker, Go, Node 22 or later and zstd, on Linux.
 ```sh
 ./build.sh /tmp/machine                                     # about 40 seconds
 node record.mjs /tmp/machine/machine.bin.zst recorded.json  # about 40 seconds
+node same.mjs /tmp/machine                                  # about 15 seconds
 ```
 
 `build.sh` starts the machine once, waits until it answers, and saves its memory, so a browser
 continues from there in under a second. `record.mjs` runs every task in `scenes.json` on a fresh
 machine, with hov-guard on and off. It fails if something else is lost than the file says, or if
 the way back hov-guard prints doesn't bring everything back. The page plays those recordings, and
-starts the machine itself when somebody types a command.
+starts the machine itself when somebody types a command. `same.mjs` asks the machine and
+`checker.mjs` about every command in `commands.txt`, and fails when an answer differs.
 
 ## Licences
 

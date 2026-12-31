@@ -252,11 +252,16 @@ func TestDecideDrivers(t *testing.T) {
 		"queries": strings.Repeat("k.execute('DELETE FROM a WHERE b')\n", 10_000),
 	} {
 		for _, hash := range []bool{true, false} {
-			began := time.Now()
 			long = long[:min(len(long), most)]
-			emptied(pg+long, hash, func(string) []string { return nil })
-			servers(pg+long, hash)
-			if took := time.Since(began); took > 2*time.Second {
+			// A busy machine can be slow once, so only the fastest of three counts.
+			took := time.Hour
+			for try := 0; try < 3 && took > 2*time.Second; try++ {
+				began := time.Now()
+				emptied(pg+long, hash, func(string) []string { return nil })
+				servers(pg+long, hash)
+				took = min(took, time.Since(began))
+			}
+			if took > 2*time.Second {
 				t.Errorf("reading the %d characters of %q took %s", len(long), name, took)
 			}
 		}

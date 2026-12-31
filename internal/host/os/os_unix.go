@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || js
 
 // Package os is what this program uses of Go's own, under the names Unix gives files. Here
 // that is Go's own. On Windows it takes and gives the names Git Bash uses, /c/Users/me for

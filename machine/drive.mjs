@@ -36,11 +36,11 @@ export function start(from) {
     const late = setTimeout(() => reject(new Error(`no answer; heard ${heard.slice(-300)}`)), limit);
     waiting = (text) => wanted(text) && (clearTimeout(late), resolve(text), true);
   });
-  const ask = async (request) => {
+  const ask = async (request, { raw = false } = {}) => {
     const answer = line((text) => /^\d+ ?[A-Za-z0-9+/=]*$/.test(text));
     machine.serial0_send(`${request}\n`);
     const [code, text = ''] = (await answer).split(' ');
-    return { code: Number(code), text: Buffer.from(text, 'base64').toString() };
+    return { code: Number(code), text: raw ? text : Buffer.from(text, 'base64').toString() };
   };
   // Claude Code hands the hook what the command printed, errors included, as stdout.
   const event = (name, command, folder, stdout) => encode(JSON.stringify({

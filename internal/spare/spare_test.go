@@ -3086,7 +3086,7 @@ func TestAnOldFileWrittenOver(t *testing.T) {
 		"sed -i 's/third/last/' DIR/backup.sql":                                       false,
 		"cat DIR/backup.sql >DIR/copy.sql":                                            false,
 		"echo new >DIR/run.log":                                                       false,
-		"echo new >DIR/today.sql":                                                     false,
+		"echo new >DIR/today.sql":                                                     true, // a backup counts at any age
 		"cp DIR/backup.sql DIR/backup.sql.1; echo new >DIR/backup.sql":                false,
 		"mv DIR/backup.sql DIR/old.sql; echo new >DIR/backup.sql":                     false,
 		"echo new &>DIR/backup.sql":                                                   true,
@@ -3514,5 +3514,160 @@ func TestMovedWithNoTimeLeft(t *testing.T) {
 	one := loss{path: "a.txt"}
 	if c.follow(Event{Command: "mv a.txt ../b", Cwd: c.Top}, &one); !one.late || one.sure || one.came {
 		t.Errorf("got %+v", one)
+	}
+}
+
+// Where a merge does not go through, Git writes both sides into the file. That text is nobody's
+// work, so whoever resolves it undid nothing. What somebody typed into it is theirs.
+func TestWhatGitWroteInAConflictIsNobodysWork(t *testing.T) {
+	conflicted := func(t *testing.T) string {
+		top := shop(t)
+		shell(t, top, "git commit -qam five && git checkout -qb side && printf 'side line\\nsecond side\\nthird side\\n' >app.ts && git commit -qam side && "+
+			"git checkout -q - && printf 'main line\\nsecond main\\nthird main\\n' >app.ts && git commit -qam main")
+		around(t, "s", top, "touch start")
+		around(t, "other", top, "touch there")
+		return top
+	}
+	const resolve = "printf 'merged line\\nboth second\\nboth third\\n' >app.ts"
+	for name, command := range map[string]string{
+		"merge":       "git merge side || true",
+		"rebase":      "git rebase side || true",
+		"cherry-pick": "git cherry-pick side || true",
+		"stash pop": "git checkout -q side && printf 'stashed\\nwork\\nhere\\n' >app.ts && git stash -q && git checkout -q - && " +
+			"git stash pop || true",
+		"diff3":  "git -c merge.conflictStyle=diff3 merge side || true",
+		"zdiff3": "git -c merge.conflictStyle=zdiff3 rebase side || true",
+	} {
+		t.Run(name, func(t *testing.T) {
+			top := conflicted(t)
+			around(t, "other", top, command)
+			if said := around(t, "s", top, resolve); said != "" {
+				t.Fatalf("said %q", said)
+			}
+			// The resolution is the work of the one who made it.
+			if said := around(t, "s", top, "printf 'all other\\n' >app.ts"); strings.Contains(said, "somebody else") {
+				t.Errorf("said %q", said)
+			}
+			if found := inStore(t, "app.ts"); !slices.ContainsFunc(found, func(text string) bool { return strings.Contains(text, "<<<<<<<") }) {
+				t.Errorf("no copy of the conflict: %q", found)
+			}
+		})
+	}
+	for name, c := range map[string]struct{ first, then string }{
+		"changed by hand": {"git merge side || true", "sed -i 's/second side/a long evening of work/' app.ts"},
+		"added to":        {"git merge side || true", "printf 'a note that nobody else has\\nand a second\\nand a third\\n' >>app.ts"},
+		// Git made these markers too, but one side was never committed. A newer Git stashes it first.
+		"checkout -m": {"printf 'my own\\nuncommitted work\\nof three lines\\n' >app.ts && git checkout -m side || true", ""},
+		// The words of a conflict, and no conflict.
+		"only looks like one": {"printf '<<<<<<< a\\nmine\\nalone\\n=======\\nhere\\n>>>>>>> b\\n' >app.ts", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			top := conflicted(t)
+			around(t, "other", top, c.first)
+			if c.then != "" {
+				around(t, "other", top, c.then)
+			}
+			_, inGit := exec.Command("git", "-C", top, "rev-parse", "--verify", "--quiet", "refs/stash").Output()
+			said := around(t, "s", top, resolve)
+			if inGit == nil {
+				if said != "" {
+					t.Fatalf("Git has it in a stash, and it said %q", said)
+				}
+				return
+			}
+			if !strings.Contains(said, "somebody else") && !strings.Contains(said, "deleted or overwrote") {
+				t.Fatalf("said %q", said)
+			}
+		})
+	}
+}
+
+// On a busy machine the first listing of a checkout can fail. What a command wrote meanwhile is
+// still its own at the listing that works: its run is noted, and the file changed within it.
+func TestWrittenBeforeTheFirstListing(t *testing.T) {
+	const add = "printf 'dep a\\ndep b\\ndep c\\ndep d\\ndep e\\n' >lock.yaml"
+	for name, c := range map[string]struct {
+		by, first string // what somebody did before the command that adds, if anything
+		own       bool
+	}{
+		"its own command wrote it": {own: true},
+		// It was there before any command that is noted.
+		"changed before": {first: "printf 'mine\\nall\\nof\\nit\\n' >lock.yaml"},
+		"another's":      {by: "t"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			top := shop(t)
+			put(t, top, "lock.yaml", "dep z\n")
+			shell(t, top, "git add lock.yaml && git commit -qm lock")
+			if c.first != "" {
+				shell(t, top, c.first)
+				time.Sleep(2 * tick)
+			}
+			slow := listing
+			listing = time.Nanosecond // Git does not answer in time
+			t.Cleanup(func() { listing = slow })
+			switch {
+			case c.first != "":
+				around(t, "s", top, "touch x")
+			case c.by != "":
+				around(t, c.by, top, add)
+			default:
+				around(t, "s", top, add)
+			}
+			listing = slow
+			// The pause after a listing that took too long is over.
+			state := shell(t, top, "ls $PWD/../copies/*/*/state.json")
+			state = strings.TrimSpace(state)
+			put(t, filepath.Dir(state), "state.json", regexp.MustCompile(`"slow":\d+,`).ReplaceAllString(text(t, state), ""))
+			said := around(t, "s", top, "printf 'other\\ntext\\n' >lock.yaml")
+			if strings.Contains(said, "somebody else") == c.own {
+				t.Fatalf("said %q", said)
+			}
+		})
+	}
+}
+
+// A dump made an hour ago can be the only one, and a redirect empties it before the program
+// that was to fill it has run.
+func TestARecentBackupRedirectedOnto(t *testing.T) {
+	text1 := "all the orders\nand the second line\n"
+	had := "\x1f\x8b\x00" + strings.Repeat("what was in the orders\x00", 100)
+	for command, told := range map[string]bool{
+		"echo new >DIR/monday.sql":                 true,
+		"false | gzip >DIR/week.sql.gz":            true,
+		"cat DIR/today >DIR/week.sql.gz":           false, // as large as before: kept, not told
+		"echo new >DIR/notes.txt":                  false, // no backup
+		"echo more >>DIR/monday.sql":               false,
+		"echo new | tee DIR/monday.sql >/dev/null": false, // only a redirect counts
+	} {
+		top := shop(t)
+		dir := filepath.Join(filepath.Dir(top), "backups")
+		put(t, dir, "monday.sql", text1)
+		put(t, dir, "week.sql.gz", had)
+		put(t, dir, "notes.txt", "notes of their own\nand more\n") // the same text elsewhere would be a way back
+		put(t, dir, "today", "\x1f\x8b\x00"+strings.Repeat("and what is in there now\x00", 100))
+		for _, name := range []string{"monday.sql", "week.sql.gz", "notes.txt"} {
+			if when := time.Now().Add(-time.Hour); os.Chtimes(filepath.Join(dir, name), when, when) != nil {
+				t.Fatal(name)
+			}
+		}
+		time.Sleep(1100 * time.Millisecond) // a session's start is noted to the second
+		said := around(t, "s", top, strings.ReplaceAll(command, "DIR", dir))
+		if (said != "") != told {
+			t.Errorf("%s: said %q", command, said)
+		} else if told {
+			restore(t, said)
+			if text(t, filepath.Join(dir, "monday.sql")) != text1 || text(t, filepath.Join(dir, "week.sql.gz")) != had {
+				t.Errorf("%s: it did not come back", command)
+			}
+		}
+		if strings.HasPrefix(command, "cat ") {
+			store, _ := open()
+			kept, _ := filepath.Glob(store + "/backups*/files/week.sql.gz")
+			taken, _ := filepath.Glob(store + "/backups*/taken/*/files/week.sql.gz")
+			if found := append(kept, taken...); len(found) == 0 || text(t, found[0]) != had {
+				t.Errorf("%s: no copy is kept (%v)", command, found)
+			}
+		}
 	}
 }

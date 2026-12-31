@@ -45,6 +45,7 @@ type hold struct {
 	copied int64
 	absent []string // what is staged as deleted and is not there
 	staged string   // the entries of the index that are not in HEAD, for git update-index
+	refs   string   // where the refs were, when the history is kept as well (history.go)
 }
 
 type held struct {
@@ -89,7 +90,7 @@ func setAside(c call, at []string, top string, ignored bool) (h *hold, err error
 	expire(store)
 	h.dir = filepath.Join(store, fmt.Sprintf("%s-%d", time.Now().Format("20060102-150405"), os.Getpid()))
 	defer func() {
-		if err != nil || len(h.files) == 0 && h.staged == "" {
+		if err != nil || len(h.files) == 0 && h.staged == "" && h.refs == "" {
 			os.RemoveAll(h.dir)
 			os.Remove(store) // when it is empty
 			h = nil
@@ -99,6 +100,8 @@ func setAside(c call, at []string, top string, ignored bool) (h *hold, err error
 		return h, err
 	}
 	switch c.command {
+	case "filter-repo":
+		err = h.history()
 	case "clean":
 		return h, h.loose(at, ignored, options(c.rest, "e", "--exclude").operands)
 	case "worktree":
@@ -339,6 +342,29 @@ func (h *hold) pack() error {
 	return os.Rename(filepath.Join(h.dir, "staged-"+name+".pack"), filepath.Join(h.dir, "staged.pack"))
 }
 
+// aside is shell for the way back, which hands it to a shell of its own: aside moves what stands
+// at a path into the hold, and room whatever is in the way of a file there.
+const aside = `aside='
+  aside() {
+    if [ ! -e "$top/$1" ] && [ ! -L "$top/$1" ]; then return; fi
+    over=$1
+    while [ "$over" != "${over%/*}" ]; do
+      over=${over%/*}
+      if [ -L "$top/$over" ]; then return; fi # it is not in this checkout
+    done
+    case $1 in */*) mkdir -p "$instead/${1%/*}" ;; *) mkdir -p "$instead" ;; esac
+    mv "$top/$1" "$instead/$1"
+  }
+  room() { # for a file, and for the folders it is in
+    up=. rest=${1#./}
+    while [ "$rest" != "${rest#*/}" ]; do
+      up=$up/${rest%%/*} rest=${rest#*/}
+      if [ -L "$top/$up" ] || [ ! -d "$top/$up" ]; then aside "$up"; fi
+    done
+    aside "$1"
+  }'
+`
+
 // script writes the way back. It is a file of its own, for an agent or a person to read, and
 // it works when this program is gone.
 func (h *hold) script() error {
@@ -353,18 +379,11 @@ func (h *hold) script() error {
 set -e
 kept=%s
 export top=%s instead="$kept/replaced-$$"
-aside='
-  aside() {
-    if [ ! -e "$top/$1" ] && [ ! -L "$top/$1" ]; then return; fi
-    over=$1
-    while [ "$over" != "${over%%/*}" ]; do
-      over=${over%%/*}
-      if [ -L "$top/$over" ]; then return; fi # it is not in this checkout
-    done
-    case $1 in */*) mkdir -p "$instead/${1%%/*}" ;; *) mkdir -p "$instead" ;; esac
-    mv "$top/$1" "$instead/$1"
-  }'
 `, h.call.command, time.Now().Format("2 January 2006 at 15:04"), quoted(h.dir), quoted(h.top))
+	s.WriteString(aside)
+	if h.refs != "" {
+		h.objects(&s)
+	}
 	if h.linked && h.head != "" { // the worktree may be gone by then, by this call or a later one
 		fmt.Fprintf(&s, "if [ ! -e \"$top\" ]; then\n  git -C %s worktree add -f --detach \"$top\" %s\n", quoted(h.common), h.head)
 		if h.branch != "" {
@@ -372,16 +391,14 @@ aside='
 		}
 		s.WriteString("fi\n")
 	}
+	if h.refs != "" {
+		h.back(&s, git)
+	}
 	if len(h.files) > 0 {
 		s.WriteString(`cd "$kept/files"
 find . ! -type d -exec sh -ec "$aside"'
   for file; do
-    up=. rest=${file#./}
-    while [ "$rest" != "${rest#*/}" ]; do
-      up=$up/${rest%%/*} rest=${rest#*/}
-      if [ -L "$top/$up" ] || [ ! -d "$top/$up" ]; then aside "$up"; fi
-    done
-    aside "$file"
+    room "$file"
     mkdir -p "$top/${file%/*}"
     cp -Pp "$file" "$top/$file"
   done' sh {} +
@@ -402,6 +419,7 @@ find . ! -type d -exec sh -ec "$aside"'
 			fmt.Fprintf(&s, "cp \"$kept/%s\" %s\n", filepath.Base(path), quoted(path))
 		}
 	}
+	s.WriteString("if [ -d \"$instead\" ]; then echo \"What stood in its place is in $instead\"; fi\n")
 	return os.WriteFile(filepath.Join(h.dir, "restore"), []byte(s.String()), 0o700)
 }
 
@@ -440,13 +458,36 @@ func (h *hold) settle() {
 			}
 		}
 	}
-	if len(gone) == 0 {
+	did := "emptied the reflog of" // with the refs where they were
+	if h.refs != "" {
+		h.aside.env = nil
+		now, err := h.stands()
+		if err == nil && h.untouched(now) {
+			h.refs = ""
+			os.RemoveAll(filepath.Join(h.dir, "history"))
+		} else {
+			if now != h.refs {
+				did = "rewrote the history of"
+			}
+			if err := os.WriteFile(filepath.Join(h.dir, "left"), []byte(now), 0o600); err != nil {
+				fmt.Fprintf(os.Stderr, "hov-guard: %v\n", err)
+			}
+		}
+	}
+	if len(gone) == 0 && h.refs == "" {
 		os.RemoveAll(h.dir)
 		os.Remove(filepath.Dir(h.dir)) // when it is empty
 		return
 	}
 	if err := h.script(); err != nil {
 		fmt.Fprintf(os.Stderr, "hov-guard: %v\n", err)
+	}
+	if h.refs != "" {
+		fmt.Fprintf(os.Stderr, "hov-guard: git filter-repo %s %s. The commits, branches, reflog and settings from before are kept for two weeks or more, "+
+			"with any uncommitted work it took. To get it back: sh %s\nhov-guard: That copy still holds whatever the rewrite was meant to remove, a secret included. To delete it now: rm -r %s\n",
+			did, h.top, quoted(filepath.Join(h.dir, "restore")), quoted(h.dir))
+		keep.Record(map[string]any{"via": "git", "reason": "kept", "path": h.top, "copy": h.dir})
+		return
 	}
 	fmt.Fprintf(os.Stderr, "hov-guard: git %s took uncommitted work in %s: %s. It is kept for two weeks. To get it back: sh %s\n",
 		h.call.command, h.top, sample(gone), quoted(filepath.Join(h.dir, "restore")))

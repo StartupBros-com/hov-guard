@@ -149,8 +149,15 @@ func TestDecideLaunchersKeepApart(t *testing.T) {
 		}
 	}
 	chain := strings.Repeat("watch a -- ", 200) + strings.Repeat("doppler run -x ", 200) + strings.Repeat("flock l ", 200)
-	start := time.Now()
-	if a := ask("claude", chain+"ls"); a.Decision == "deny" || time.Since(start) > time.Second {
-		t.Errorf("a long chain: %q after %s", a.Rule, time.Since(start))
+	fastest := time.Hour // of three: a busy machine is not a slow check
+	for range 3 {
+		start := time.Now()
+		if a := ask("claude", chain+"ls"); a.Decision == "deny" {
+			t.Errorf("a long chain: %q", a.Rule)
+		}
+		fastest = min(fastest, time.Since(start))
+	}
+	if fastest > time.Second {
+		t.Errorf("a long chain took %s", fastest)
 	}
 }

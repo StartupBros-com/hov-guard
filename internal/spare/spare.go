@@ -65,6 +65,7 @@ var (
 	answers   = 300 * time.Millisecond // for a look whether they are there
 	patience  = 4 * time.Second        // for all of them: what is left waits for the next command
 	early     = 10 * time.Minute       // what was written this long before a session's first command can be its own
+	inFull    = 10000                  // characters of its output that an agent can be taken to see all of
 )
 
 // scratch reports whether path is in a folder for throwaway work, and whether one that holds
@@ -108,6 +109,7 @@ type known struct {
 	Inode uint64 `json:"i"`
 	By    string `json:"b,omitempty"` // the session that made it
 	Edit  bool   `json:"e,omitempty"` // Git has another version of it
+	Merge bool   `json:"g,omitempty"` // Git wrote it, with its conflict markers
 }
 
 // run is a command of a session, and when it ran.
@@ -840,7 +842,7 @@ func places(store string, ev Event) (found map[string][]string, over map[string]
 	if removing.MatchString(ev.Command) {
 		paths = ev.doomed()
 	}
-	doomed, anew := len(paths), ev.written()
+	doomed, anew, redirected := len(paths), ev.written(), ev.redirected()
 	for i, path := range slices.Concat(paths, anew, ev.changed()) {
 		old := false
 		if i >= doomed { // a file that nobody has touched for a day: an old backup, a letter
@@ -848,7 +850,9 @@ func places(store string, ev Event) (found map[string][]string, over map[string]
 			if err != nil || !info.Mode().IsRegular() || printed[filepath.Ext(path)] {
 				continue
 			}
-			if old = time.Since(info.ModTime()) >= 24*time.Hour; !old && !copied(filepath.Dir(path)) {
+			// A backup that a redirect empties counts at any age: it can be the only one, made an hour ago.
+			old = time.Since(info.ModTime()) >= 24*time.Hour || backups[strings.ToLower(filepath.Ext(path))] && slices.Contains(redirected, path)
+			if !old && !copied(filepath.Dir(path)) {
 				continue
 			}
 		}
@@ -1079,6 +1083,9 @@ func (c *checkout) others(ev Event, path string, before []byte, last func() map[
 	case before == nil && !had:
 		return ev.Session
 	case before == nil || bytes.Equal(plainEnds(before), plainEnds(known)):
+		if was.Merge {
+			return ev.Session
+		}
 		return was.By
 	}
 	by := c.maker(path, 0, ev.Session) // it changed since it was copied
@@ -1144,7 +1151,9 @@ func (c *checkout) settle(ev Event, after bool) {
 			if !gone {
 				continue
 			}
-			sure = sure || c.replaces(took, path, was) && c.another(path, is)
+			// A recent backup that keeps its size is mostly today's in place of today's: it is kept
+			// without a word.
+			sure = sure || (c.replaces(took, path, was) || int64(len(is)) < was.Size/2 && c.emptied(took, path)) && c.another(path, is)
 			one.told = sure && (ran && !c.meant(took, path, was, one) || !ran && one.edit && c.news(now))
 		}
 		if one.told && !one.gone && !one.most && program(filepath.Join(c.Top, path)) && program(c.copyOf(path)) {
@@ -1184,7 +1193,9 @@ func (c *checkout) keep(ev Event, lost []loss) {
 		return
 	}
 	sort.Slice(lost, func(i, j int) bool { return lost[i].path < lost[j].path })
-	shown := strings.Contains(ev.Said, "To get it back: ") || strings.Contains(ev.Said, "To get them back: ")
+	rest := standIn.ReplaceAllString(ev.Said, "") // that one is taken file by file
+	shown := strings.Contains(rest, "To get it back: ") || strings.Contains(rest, "To get them back: ")
+	heard := c.keptByGit(ev, lost)
 	still := c.held(lost)
 	elsewhere := maps.Clone(still)
 	c.alsoAt(ev, lost, still)
@@ -1218,6 +1229,10 @@ func (c *checkout) keep(ev Event, lost []loss) {
 				c.forget(one.path)
 			}
 			continue
+		case c.Files[one.path].Merge: // nobody's work, and what comes in its place is the taker's
+			next[one.path] = one.by
+			quiet = append(quiet, one.path)
+			continue
 		case one.temp && one.told:
 			quiet = append(quiet, one.path)
 		case unclear && owner != "" && owner != one.by && c.hears(owner) && (here || !one.gone) && one.told:
@@ -1225,6 +1240,11 @@ func (c *checkout) keep(ev Event, lost []loss) {
 			to := whom{owner, !one.gone}
 			owners[to] = append(owners[to], one.path)
 		case unclear && one.edit && !one.gone && (owner != "" && c.hears(owner) || one.by == ""):
+			quiet = append(quiet, one.path)
+		case one.told && one.by == ev.Session && heard[one.path]:
+			if one.edit {
+				next[one.path] = one.by
+			}
 			quiet = append(quiet, one.path)
 		case one.told && !shown && !again && (one.gone || one.most || one.edit || one.back || !soon):
 			if one.edit {
@@ -1303,6 +1323,39 @@ func (c *checkout) keep(ev Event, lost []loss) {
 			delete(c.Kept, path)
 		}
 	}
+}
+
+// The stand-in for git names the folder it kept the files in. A quote in that name is written in
+// a way that is not read here, so such a folder is taken for no folder at all.
+var standIn = regexp.MustCompile(`hov-guard: git [a-z-]+ (?:took uncommitted work in|rewrote the history of|emptied the reflog of) [^\n]*?\. To get it back: sh '((?:[^'\n]|'\\+'')*)/restore'`)
+
+// keptByGit reports the lost files of which the stand-in for git has kept the very same while
+// the command ran, and has told the agent. Where that is in doubt it is told again: when the
+// command goes on in the background, or prints more than an agent is shown.
+func (c *checkout) keptByGit(ev Event, lost []loss) map[string]bool {
+	kept := map[string]bool{}
+	at := slices.IndexFunc(c.Busy, func(one run) bool { return one.By == ev.Session && strings.HasPrefix(ev.Command, one.Command) })
+	if at < 0 || ev.Goes || len(ev.Said) > inFull || c.names != nil {
+		return kept
+	}
+	for _, found := range standIn.FindAllStringSubmatch(ev.Said, -1) {
+		way := filepath.Join(found[1], "restore")
+		// An older one can be in the output too, as from a log.
+		if info, err := os.Stat(way); err != nil || info.ModTime().UnixNano() < c.Busy[at].From-int64(tick) {
+			continue
+		}
+		if text, err := read(way); err != nil || !bytes.Contains(text, []byte("export top="+quoted(c.Top)+" ")) {
+			continue
+		}
+		for _, one := range lost {
+			was, err := read(c.copyOf(one.path))
+			is, failed := read(filepath.Join(found[1], "files", one.path))
+			if err == nil && failed == nil && bytes.Equal(was, is) {
+				kept[one.path] = true
+			}
+		}
+	}
+	return kept
 }
 
 var digits = regexp.MustCompile(`\d+`)
@@ -1498,6 +1551,11 @@ func (c *checkout) mine(ev Event, path string, was known, one loss) bool {
 // had touched it for a day.
 func (c *checkout) replaces(ev Event, path string, was known) bool {
 	return c.names != nil && c.came.Sub(time.Unix(0, was.Mtime)) >= 24*time.Hour && slices.Contains(ev.written(), filepath.Join(c.Top, path))
+}
+
+// emptied reports a backup outside a checkout that the shell emptied for a redirect, at any age.
+func (c *checkout) emptied(ev Event, path string) bool {
+	return c.names != nil && backups[strings.ToLower(filepath.Ext(path))] && slices.Contains(ev.redirected(), filepath.Join(c.Top, path))
 }
 
 // another reports a binary file that is not the old one with more at its end. A SQLite file can
@@ -2487,6 +2545,7 @@ func (c *checkout) copy(store, session string) {
 	began, made := c.began(store, session), map[string]bool{}
 	left := !whole
 	var over int64 // the old files that are written over do not take the room of those that are deleted
+	var conflicted []string
 	for _, one := range all {
 		was, had := c.Files[one.path]
 		used, limit := &c.bytes, limit
@@ -2517,24 +2576,30 @@ func (c *checkout) copy(store, session string) {
 		switch {
 		case had && c.Seen > 0 && one.now.Ctime > c.Seen-int64(tick) && was.By != "":
 			if by := c.maker(one.path, one.now.Ctime, session); by != "" {
-				one.now.By = both(was.By, by) // now there is work of both in it
+				if one.now.By = both(was.By, by); was.Merge {
+					one.now.By = by // what Git had written was nobody's work
+				}
 			}
 		case had:
 		case c.names != nil:
 			if one.now.Ctime >= began || min(one.now.Ctime, one.now.Mtime) >= began-int64(early) {
 				one.now.By = session
 			}
-		case c.Seen > 0 && one.now.Ctime > c.Seen-int64(tick):
+		case c.Seen > 0 && one.now.Ctime > c.Seen-int64(tick), c.Seen == 0 && c.during(one.now.Ctime):
 			one.now.By = c.maker(one.path, one.now.Ctime, session)
 		}
 		if folders(c.Top, filepath.Join(c.dir, "files"), one.path, made) != nil || !c.take(one.path, one.now, one.info.Mode().Perm()) {
 			left = left || !had
 			continue
 		}
+		if one.unmerged {
+			conflicted = append(conflicted, one.path)
+		}
 		*used += one.now.Size
 		count++
 		added += one.now.Size
 	}
+	c.ofGit(conflicted, start) // once all are copied, so that it leaves none out
 	if ok {
 		c.Seen, c.Did, c.Left = start.UnixNano(), nil, left
 	}
@@ -2601,6 +2666,12 @@ func (c *checkout) maker(path string, at int64, agent string) string {
 		agent = both(agent, other)
 	}
 	return agent
+}
+
+// during reports a time at which a command ran that has come back. It tells who made a file in a
+// checkout that no listing has worked in yet, where all else was there before who knows when.
+func (c *checkout) during(at int64) bool {
+	return slices.ContainsFunc(c.Did, func(one run) bool { return at >= one.From-int64(tick) && at <= one.To })
 }
 
 // began is when a session's first command ran. Outside a checkout, what has changed since then
@@ -2672,8 +2743,9 @@ func rebuilt(path string) bool {
 }
 
 type listedFile struct {
-	path   string
-	edited bool // Git has another version of it
+	path     string
+	edited   bool // Git has another version of it
+	unmerged bool // and has both sides of it in the index
 }
 
 // list names the files of the checkout that are in no commit as they are now. ok is false
@@ -2731,7 +2803,7 @@ func (c *checkout) list() (files []listedFile, ok, whole bool) {
 		switch {
 		case !edited && rebuilt(path):
 		case !strings.HasSuffix(path, "/"):
-			files = append(files, listedFile{path: path, edited: edited})
+			files = append(files, listedFile{path: path, edited: edited, unmerged: state == "UU" || state == "AA"})
 		case state == "!!": // else it is a repository of its own
 			walk(filepath.Join(c.Top, path))
 		}

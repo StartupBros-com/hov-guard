@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || js
 
 // Package filepath is what this program uses of Go's own, under the names Unix gives files:
 // see package host/os.

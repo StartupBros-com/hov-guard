@@ -58,6 +58,7 @@ jobs:
       - name: The program
         run: |
           go vet ./...
+          GOOS=js GOARCH=wasm go vet ./cmd/hov-guard # the build for the page, see machine/
           go test ./...
       - name: A session in Git Bash
         if: ${{ !cancelled() && runner.os == 'Windows' }}

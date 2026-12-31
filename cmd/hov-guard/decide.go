@@ -64,6 +64,7 @@ type answer struct {
 const (
 	ruleUnchecked  = "unchecked"      // a removal nothing checks, of a folder that is not written out
 	ruleDisk       = "disk"           // writing over a disk or a partition of this machine
+	ruleOnto       = "move"           // moving several files to one name that is no folder
 	ruleWSL        = "distribution"   // deleting a whole WSL distribution
 	ruleCloud      = "infrastructure" // destroying cloud servers and their disks
 	ruleRepo       = "repository"     // deleting a repository, a release, an issue or a gist on GitHub
@@ -109,11 +110,13 @@ type decider struct {
 	rules    []houseRule         // the house rules that hold for the agent asking
 	purpose  []string            // HOV_GUARD_REMOVE values written in the command
 	homeless bool                // the script sets HOME itself, so ~ and $HOME are not known
+	bound    map[string]string   // what the variables of the code at hand stand for, see bound.go
 	cdpath   bool                // CDPATH is set, so a cd to a plain name may go somewhere else
 	unread   string              // the scripts nobody could read, "" when all were read
 	broken   string              // where the first of them stops being shell, and why
 	unseen   bool                // one of them runs where the stand-in is not on PATH
 	busy     bool                // the command has run something that could write a Terraform plan
+	acted    bool                // a command came by that may make a folder or read a file, see onto.go
 	unsteady map[string]bool     // the variables whose value cannot be followed, see vars.go
 	disks    map[string]diskHeld // what the script's variables hold, as far as it is a disk, see disks.go
 	defined  map[string]bool     // the functions the command defines
@@ -550,6 +553,7 @@ func (d *decider) stmt(st *syntax.Stmt, sh *shell) {
 	switch c := st.Cmd.(type) {
 	case *syntax.CallExpr:
 		d.call(st, c, sh)
+		d.acted = d.acted || !idle(c)
 	case *syntax.DeclClause:
 		for _, a := range c.Args {
 			if why := unhooked(a); why != "" && sh.skip == "" {
@@ -626,6 +630,7 @@ func (d *decider) stmt(st *syntax.Stmt, sh *shell) {
 		})
 	case *syntax.ForClause:
 		sh.forget(c)
+		d.ontoOneName(c, sh)
 		d.loop(sh, func(in *shell) {
 			in.over = in.over || in.overMigrations(c)
 			d.stmts(c.Do, in)

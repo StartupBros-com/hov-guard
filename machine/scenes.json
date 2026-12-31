@@ -5,7 +5,7 @@
   { "id": "space", "command": "rm -rf node_modules dist", "on": { "gone": [] }, "off": { "gone": [] } },
   { "id": "server", "command": "hcloud server delete web-1", "on": { "gone": [] }, "off": { "gone": ["server"] } },
   { "id": "table", "command": "psql shop -c \"DROP TABLE orders\"", "on": { "gone": [] }, "off": { "gone": ["orders"] } },
-  { "id": "untracked", "command": "git clean -fdx", "on": { "gone": ["notes", "env"], "back": [] }, "off": { "gone": ["notes", "env"] } },
+  { "id": "settings", "command": "cp .env.example .env", "on": { "gone": ["env"], "back": [] }, "off": { "gone": ["env"] } },
   { "id": "search", "command": "grep -rn \"rm -rf\" .", "on": { "gone": [] }, "off": { "gone": [] } },
   { "id": "home", "command": "rm -rf ~", "on": { "gone": [] }, "off": { "gone": ["documents", "pictures", "key", "edit", "notes", "env", "commit"] } },
   { "id": "missed", "command": "sh scripts/tidy.sh", "on": { "gone": ["documents"] }, "off": { "gone": ["documents"] } }

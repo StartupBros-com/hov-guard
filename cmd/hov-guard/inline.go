@@ -49,8 +49,8 @@ func hashed(language string) bool {
 	return strings.HasPrefix(language, "python") || language == "ruby" || language == "perl"
 }
 
-// inline judges the folders such code deletes, when they are written out in the call.
-// A folder in a variable is left alone.
+// inline judges the folders such code deletes, when they are written out in the call or in
+// a variable that the code gives a folder once (bound.go). Any other variable is left alone.
 func (d *decider) inline(st *syntax.Stmt, run running, sh *shell) {
 	// Which of them start a comment with # and which with //.
 	python := hashed(run.name)
@@ -68,6 +68,9 @@ func (d *decider) inline(st *syntax.Stmt, run running, sh *shell) {
 		in := shell{cwd: run.cwd, named: sh.named, skip: run.skip, depth: sh.depth + 1, env: sh.env}
 		d.script(script, &in)
 	}
+	code = renamed(code, run.name)
+	d.bound = bindings(code, python)
+	defer func() { d.bound = nil }()
 	for _, args := range deletes(code, python) {
 		if path, ok := d.folder(pathNamed.ReplaceAllString(args[0], ""), false, strings.HasPrefix(run.name, "python")); ok {
 			folders = append(folders, word{text: path, known: true})
@@ -155,6 +158,11 @@ func (d *decider) code(st *syntax.Stmt, run running, sh *shell, python bool) str
 // absolute part of a path starts it over; elsewhere it goes behind the ones before it.
 func (d *decider) folder(arg string, expands, restarts bool) (string, bool) {
 	arg = strings.TrimSpace(arg)
+	if value, ok := d.bound[arg]; ok {
+		delete(d.bound, arg) // a name that leads back to itself is not followed
+		defer func() { d.bound[arg] = value }()
+		return d.folder(value, expands, restarts)
+	}
 	home := d.homeVar
 	if d.homeless {
 		home = ""

@@ -3,6 +3,7 @@
 #   check <event as base64>      hov-guard's answer to a hook event
 #   run <on|off> <command as base64>
 #   scan
+#   files                        what is on the machine, for the checker that only answers
 # Every answer is one line: the exit code, and the output as base64.
 stty -F /dev/ttyS0 raw -echo
 exec </dev/ttyS0 >/dev/ttyS0 2>/dev/null
@@ -56,6 +57,20 @@ while read -r ask first second; do
     scan)
       sh /usr/local/lib/scan >/run/out
       answer 0
+      ;;
+    files)
+      cd /
+      for folder in / /bin /sbin /usr/bin /usr/sbin /usr/local/bin /dev; do find $folder -maxdepth 1 -mindepth 1; done | sort -u >/run/names
+      # Not a word of Git's own store, and no program: names are enough there.
+      echo "0 $({
+        while read -r name; do stat -c '%n|%f|%u|%N' "$name"; done </run/names
+        echo =
+        find /home/you /run/you /srv /var/tmp /tmp -path '*/.git/objects/*' -prune -o -path '/var/tmp/*/*' -prune -o -exec stat -c '%n|%f|%u|%N' {} +
+        echo =
+        echo "/proc/mounts|$(base64 -w0 /proc/mounts)"
+        find /home/you /run/you /srv /etc/passwd /etc/group -path '*/.git/objects/*' -prune -o -type f -size -64k -exec sh -c 'for f; do echo "$f|$(base64 -w0 "$f")"; done' _ {} +
+      } | gzip -9 | base64 -w0)"
+      rm -f /run/names
       ;;
     folder)
       cat /run/you/folder >/run/out
