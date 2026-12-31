@@ -20,17 +20,21 @@ if [ "${2-}" = agy ]; then
   fi
   exit 0
 fi
-if [ "${2-}" = gemini ]; then # which names no data folder either
-  unset PLUGIN_DATA COPILOT_PLUGIN_DATA
-  export HOV_GUARD_AGENT=gemini CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
+case ${2-} in gemini | crush) # which name no data folder either
+  unset PLUGIN_DATA COPILOT_PLUGIN_DATA GROK_PLUGIN_DATA
+  export HOV_GUARD_AGENT="$2" CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
   [ "$1" = --hook ] || exec sh "$0" "$1"
-fi
-case ${2-} in powershell | gemini)
+  ;;
+esac
+case ${2-} in powershell | gemini | crush)
   # A failure of this hook does not block, as it does for Bash in Claude Code: on Windows without
   # Git Bash it can never start, and Gemini CLI lets the command through. Where it does start, a
   # check that breaks or hangs says no itself.
   limit= off='claude plugin disable hov-guard'
-  [ "$2" = powershell ] || off='gemini extensions disable hov-guard'
+  case $2 in
+    gemini) off='gemini extensions disable hov-guard' ;;
+    crush) off='crush plugin uninstall StartupBros-com/hov-guard' ;;
+  esac
   [ ! -x /usr/bin/timeout ] || limit='/usr/bin/timeout 25' # hooks.json gives up after 30
   code=0
   $limit sh "$0" "$1" || code=$?
@@ -66,16 +70,17 @@ program=$folder/hov-guard$exe
 [ ! -x "$program" ] || exec "$program" "$mode"
 
 agent=${HOV_GUARD_AGENT-}
-# These two run the hooks of Claude Code, and name the data folder a second time.
+# These run the hooks of Claude Code, and name the data folder a second time.
 [ "$agent" != '' ] || [ "${PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=codex
 [ "$agent" != '' ] || [ "${COPILOT_PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=copilot
+[ "$agent" != '' ] || [ "${GROK_PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=grok
 older() { # the program an earlier version of the plugin left here
   found=
   for earlier in "$data"/*-"$system-$machine/hov-guard$exe"; do
     [ ! -x "$earlier" ] || found=$earlier
   done
   [ -n "$found" ] || return 1
-  case $agent in gemini) # omp and agy have it there too: one from before it knew this agent lets everything through
+  case $agent in gemini | grok | crush) # one from before it knew this agent lets everything through
     "$found" --knows "$agent" </dev/null >/dev/null 2>&1 || return 1 ;;
   esac
   program=$found
@@ -99,7 +104,14 @@ off='To turn the guard off: '
 case $agent in
   agy) off=$off'agy plugin disable hov-guard' ;;
   codex) off=$off"codex plugin remove hov-guard@$market" ;;
+  crush) off=$off'crush plugin uninstall StartupBros-com/hov-guard' ;;
   copilot) off=$off"copilot plugin disable hov-guard@$market" ;;
+  grok) # which also runs what is installed in Claude Code
+    case $from in
+      */installed-plugins/*) off=$off'grok plugin disable hov-guard' ;;
+      *) off=$off"claude plugin disable hov-guard@$market" ;;
+    esac
+    ;;
   gemini) off=$off'gemini extensions disable hov-guard' ;;
   omp) off=$off"omp plugin uninstall hov-guard@$market" ;;
   opencode) off="${off}take hov-guard out of the plugin list in ~/.config/opencode/opencode.json" ;;

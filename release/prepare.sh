@@ -17,4 +17,5 @@ for file in plugin/.claude-plugin/plugin.json gemini-extension.json package.json
   printf '%s\n' "$manifest" >"$file"
 done
 { echo '# Built by release/build.sh. CI builds them again before it publishes them.'; cat "$out/SHA256SUMS"; } >plugin/hooks/programs.sha256
+bash release/crush.sh >hov-guard.sh
 bash release/check.sh

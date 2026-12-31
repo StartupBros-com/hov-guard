@@ -44,6 +44,7 @@ type event struct {
 	Parent   string          `json:"parent_agent_id"` // Copilot CLI
 	approved bool            // agy is told to ask nothing about this command
 	Mode     string          `json:"permission_mode"`
+	Cut      bool            `json:"toolInputTruncated"` // Grok
 
 	raw []byte // all of it
 }
@@ -213,6 +214,9 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 	}
 	if !ev.runs() || ev.Name == "PostToolUse" || ev.Name == "PostToolUseFailure" {
 		return ev.copies(out)
+	}
+	if ev.Cut && strings.HasSuffix(ev.Input.Command, "[truncated]") { // an earlier Grok shortens a very long one
+		return ev.answer(out, reply{Decision: "deny", Reason: refused + "\nIt is so long that only its beginning was handed over to be checked.\nWrite the long part to a file with the tool for that, and use the file in the command."})
 	}
 	req := request{Command: ev.Input.Command, Cwd: ev.Cwd, NoStandIn: true}
 	if ev.Tool == patchTool {
