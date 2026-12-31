@@ -624,16 +624,16 @@ func TestDiskNearlyFull(t *testing.T) {
 	old := spareDisk
 	spareDisk = 1 << 62
 	t.Cleanup(func() { spareDisk = old })
-	put(t, top, "late.txt", "written when the disk was full\n")
-	if said := around(t, "s", top, "touch x"); !strings.Contains(said, "are not copied") {
+	put(t, top, "late.db", strings.Repeat("a row\n", small/5))
+	if said := around(t, "s", top, "touch x"); !strings.Contains(said, "only those under 100 KB are copied") {
 		t.Fatalf("said %q", said)
 	}
-	if said := around(t, "s", top, "rm late.txt"); said != "" { // told once an hour, and nothing was kept
+	if said := around(t, "s", top, "rm late.db"); said != "" { // told once an hour, and nothing was kept
 		t.Fatal(said)
 	}
-	said := around(t, "s", top, "rm .env")
-	restore(t, said)
-	if got := text(t, filepath.Join(top, ".env")); got != "TOKEN=first\n" {
+	put(t, top, ".env", "TOKEN=second\n") // a small one is copied all the same
+	restore(t, around(t, "s", top, "rm .env"))
+	if got := text(t, filepath.Join(top, ".env")); got != "TOKEN=second\n" {
 		t.Fatal(got)
 	}
 }
