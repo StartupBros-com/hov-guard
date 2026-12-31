@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -614,5 +616,93 @@ func TestDecisionSaysRmIsLeftAlone(t *testing.T) {
 		if err := json.Unmarshal(out.Bytes(), &a); err != nil || a.Rule != ruleUnchecked || a.KeepsRm != want {
 			t.Errorf("%s: %+v %v, want keepsRm %v", command, a, err, want)
 		}
+	}
+}
+
+// The stand-in for git says what it took and how to get it back. The hook after the command
+// says nothing of that again, and all the rest as before.
+func TestTheStandInHasSaidIt(t *testing.T) {
+	p := install(t)
+	if out, err := p.run("--session-start", map[string]any{"session_id": "s-1"}); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	path := filepath.Join(p.data, "sessions", "s-1", "bin") + ":/usr/bin:/bin"
+	sh := func(t *testing.T, dir, command string) string {
+		t.Helper()
+		cmd := exec.Command("bash", "-c", command)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "PATH="+path, "HOME="+p.data, "XDG_STATE_HOME="+p.data+"/state", "HOV_GUARD_SAVER=/nowhere",
+			"GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=dev", "GIT_AUTHOR_EMAIL=dev@example.com", "GIT_COMMITTER_NAME=dev", "GIT_COMMITTER_EMAIL=dev@example.com")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", command, err, out)
+		}
+		return string(out)
+	}
+	for _, c := range []struct {
+		name, command string
+		says          []string // what the hook still tells of
+		long          bool     // the agent is shown only a part of so much output
+		unheard       bool     // the hook is told nothing of the output
+	}{
+		{name: "reset", command: "git reset --hard"},
+		{name: "clean", command: "git clean -fdx"},
+		{name: "checkout", command: "git checkout -- ."},
+		{name: "restore", command: "git restore ."},
+		{name: "both", command: "git reset --hard && git clean -fdx"},
+		{name: "and a delete", command: "git reset --hard; rm .env", says: []string{".env"}},
+		{name: "another version", command: "echo more >>shop.py; git reset --hard", says: []string{"shop.py"}},
+		{name: "not heard", command: "git reset --hard 2>/dev/null", says: []string{"shop.py"}},
+		{name: "no output", command: "git reset --hard", says: []string{"shop.py"}, unheard: true},
+		{name: "much output", command: "git reset --hard", says: []string{"shop.py"}, long: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			shop := workshop(t)
+			sh(t, shop, "git init -q . && echo .env >.gitignore && echo one >shop.py && git add . && git commit -qm shop && "+
+				"echo two >>shop.py && echo TOKEN=first >.env && echo call the bank >notes.md")
+			ev := map[string]any{"session_id": "s-" + c.name, "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": shop,
+				"tool_input": map[string]any{"command": c.command}}
+			if out, err := p.run("--keep", ev); out != "" || err != nil {
+				t.Fatalf("before: %q %v", out, err)
+			}
+			said := sh(t, shop, c.command)
+			if c.long {
+				said = strings.Repeat("a line of a long log\n", 1000) + said
+			}
+			if c.unheard {
+				said = ""
+			}
+			ev["hook_event_name"], ev["tool_response"] = "PostToolUse", map[string]any{"stdout": said, "stderr": ""}
+			out, err := p.run("--keep", ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(c.says) == 0 && out != "" {
+				t.Errorf("said again: %s", out)
+			}
+			for _, name := range []string{"shop.py", ".env", "notes.md"} {
+				// The names a message is about come before the next sentence of it.
+				told := regexp.MustCompile(`in ` + regexp.QuoteMeta(shop) + `: [^"]*?` + regexp.QuoteMeta(name) + `[^"]*?\. (It|Their)`).MatchString(out)
+				if told != slices.Contains(c.says, name) {
+					t.Errorf("%s: %s", name, out)
+				}
+			}
+			// The hook's own copy is there, told of or not: of all that the command took.
+			took := []string{"shop.py"}
+			switch {
+			case strings.Contains(c.command, "clean"):
+				took = []string{"notes.md", ".env"}
+				if strings.Contains(c.command, "reset") {
+					took = append(took, "shop.py")
+				}
+			case strings.Contains(c.command, "rm .env"):
+				took = append(took, ".env")
+			}
+			for _, name := range took {
+				if found, _ := filepath.Glob(filepath.Join(p.data, "copies/*", filepath.Base(shop)+"-*", "taken/*/files", name)); len(found) == 0 {
+					t.Errorf("the hook kept no copy of %s", name)
+				}
+			}
+		})
 	}
 }

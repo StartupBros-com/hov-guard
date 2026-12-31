@@ -3516,3 +3516,61 @@ func TestMovedWithNoTimeLeft(t *testing.T) {
 		t.Errorf("got %+v", one)
 	}
 }
+
+// Where a merge does not go through, Git writes both sides into the file. That text is nobody's
+// work, so whoever resolves it undid nothing. What somebody typed into it is theirs.
+func TestWhatGitWroteInAConflictIsNobodysWork(t *testing.T) {
+	conflicted := func(t *testing.T) string {
+		top := shop(t)
+		shell(t, top, "git commit -qam five && git checkout -qb side && printf 'side line\\nsecond side\\nthird side\\n' >app.ts && git commit -qam side && "+
+			"git checkout -q - && printf 'main line\\nsecond main\\nthird main\\n' >app.ts && git commit -qam main")
+		around(t, "s", top, "touch start")
+		around(t, "other", top, "touch there")
+		return top
+	}
+	const resolve = "printf 'merged line\\nboth second\\nboth third\\n' >app.ts"
+	for name, command := range map[string]string{
+		"merge":       "git merge side || true",
+		"rebase":      "git rebase side || true",
+		"cherry-pick": "git cherry-pick side || true",
+		"stash pop": "git checkout -q side && printf 'stashed\\nwork\\nhere\\n' >app.ts && git stash -q && git checkout -q - && " +
+			"git stash pop || true",
+		"diff3":  "git -c merge.conflictStyle=diff3 merge side || true",
+		"zdiff3": "git -c merge.conflictStyle=zdiff3 rebase side || true",
+	} {
+		t.Run(name, func(t *testing.T) {
+			top := conflicted(t)
+			around(t, "other", top, command)
+			if said := around(t, "s", top, resolve); said != "" {
+				t.Fatalf("said %q", said)
+			}
+			// The resolution is the work of the one who made it.
+			if said := around(t, "s", top, "printf 'all other\\n' >app.ts"); strings.Contains(said, "somebody else") {
+				t.Errorf("said %q", said)
+			}
+			if found := inStore(t, "app.ts"); !slices.ContainsFunc(found, func(text string) bool { return strings.Contains(text, "<<<<<<<") }) {
+				t.Errorf("no copy of the conflict: %q", found)
+			}
+		})
+	}
+	for name, c := range map[string]struct{ first, then string }{
+		"changed by hand": {"git merge side || true", "sed -i 's/second side/a long evening of work/' app.ts"},
+		"added to":        {"git merge side || true", "printf 'a note that nobody else has\\nand a second\\nand a third\\n' >>app.ts"},
+		// Git made these markers too, but one side was never committed.
+		"checkout -m": {"printf 'my own\\nuncommitted work\\nof three lines\\n' >app.ts && git checkout -m side || true", ""},
+		// The words of a conflict, and no conflict.
+		"only looks like one": {"printf '<<<<<<< a\\nmine\\nalone\\n=======\\nhere\\n>>>>>>> b\\n' >app.ts", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			top := conflicted(t)
+			around(t, "other", top, c.first)
+			if c.then != "" {
+				around(t, "other", top, c.then)
+			}
+			said := around(t, "s", top, resolve)
+			if !strings.Contains(said, "somebody else") && !strings.Contains(said, "deleted or overwrote") {
+				t.Fatalf("said %q", said)
+			}
+		})
+	}
+}
