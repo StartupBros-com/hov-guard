@@ -625,8 +625,9 @@ func TestDiskNearlyFull(t *testing.T) {
 		says      string
 		env, note bool // is it copied?
 	}{
-		{300 << 20, "only those under 100 KB are copied", true, true},
-		{20 << 20, "only those under 20 KB are copied", true, false},
+		{300 << 20, "only those up to 100 KB are copied", true, true},
+		{20 << 20, "only those up to 20 KB are copied", true, false},
+		{500_000, "only those up to 500 bytes are copied", true, false},
 		{0, "none of the files that Git does not hold is copied", false, false},
 	} {
 		unused = left

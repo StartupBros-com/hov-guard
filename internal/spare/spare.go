@@ -2717,8 +2717,12 @@ func short(store string) []string {
 	keep.Record(map[string]any{"via": "copies", "reason": "disk full", "path": store})
 	free, _ := unused(store)
 	what := "none of the files that Git does not hold is copied before a command"
-	if most := tiny(free) >> 10; most > 0 {
-		what = fmt.Sprintf("of the files that Git does not hold only those under %d KB are copied before a command", most)
+	if most := tiny(free); most > 0 {
+		size := fmt.Sprintf("%d KB", most>>10)
+		if most < 1<<10 {
+			size = fmt.Sprintf("%d bytes", most)
+		}
+		what = "of the files that Git does not hold only those up to " + size + " are copied before a command"
 	}
 	return []string{fmt.Sprintf("hov-guard: less than %d MB is free on the disk with %s, so %s until there is more. Copies made before are still there.", spareDisk>>20, store, what)}
 }
