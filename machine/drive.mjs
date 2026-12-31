@@ -51,7 +51,7 @@ export function start(from) {
   return {
     machine, line, ask,
     session: () => ask(`session ${event('SessionStart', '', '/home/you/code/shop')}`),
-    scan: async () => Object.fromEntries((await ask('scan')).text.trim().split('\n').map((l) => { const [k, v] = l.split(' '); return [k, v === '1']; })),
+    scan: async () => Object.fromEntries((await ask('scan')).text.trim().split('\n').map((l) => { const [k, v] = l.split(' '); return [k, v]; })), // 1, 0 or copy
     // What an agent does with one command: ask, run it unless it was refused, ask what it took.
     async agent(command, guard = true) {
       const folder = (await ask('folder')).text.trim();

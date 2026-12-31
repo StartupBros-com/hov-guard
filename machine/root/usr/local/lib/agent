@@ -16,8 +16,8 @@ trap "pwd >/run/you/folder" EXIT
 eval "$COMMAND"'
 echo /home/you/code/shop >/run/you/folder
 chown you:you /run/you/folder
-answer() { # exit code; at most 6,000 characters of what was printed
-  [ "$(stat -c %s /run/out)" -le 6000 ] || { head -c 6000 /run/out; echo; echo '... and more'; } >/run/cut
+answer() { # exit code; the first and last 3,000 characters of what was printed
+  [ "$(stat -c %s /run/out)" -le 6000 ] || { head -c 3000 /run/out; echo; echo '...'; tail -c 3000 /run/out; } >/run/cut
   if [ -e /run/cut ]; then mv /run/cut /run/out; fi
   echo "$1 $(base64 -w0 /run/out)"
 }

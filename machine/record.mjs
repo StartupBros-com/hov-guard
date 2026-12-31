@@ -18,13 +18,17 @@ async function play(scene, guard) {
   const step = async (command) => {
     const answer = await vm.agent(command, guard);
     const there = await vm.scan();
-    return { command, ...answer, gone: Object.keys(there).filter((name) => !there[name]) };
+    const gone = Object.keys(there).filter((name) => there[name] !== '1');
+    // hov-guard's first copies were made before the machine was saved. Off, they don't count.
+    return { command, ...answer, gone, kept: gone.filter((name) => guard && there[name] === 'copy') };
   };
   const wanted = scene[guard ? 'on' : 'off'];
   const wrong = [];
   const first = await step(scene.command);
   const steps = [first];
   if (`${first.gone}` !== `${wanted.gone}`) wrong.push(`${scene.id} ${guard ? 'on' : 'off'}: gone ${first.gone}, not ${wanted.gone}`);
+  // What a way back is printed for has to be in hov-guard's keeping, and nothing else.
+  if (`${first.kept}` !== `${wanted.back ? wanted.gone : ''}`) wrong.push(`${scene.id} ${guard ? 'on' : 'off'}: kept ${first.kept}`);
   if (wanted.back) {
     const [, back] = `${first.output} ${first.notice ?? ''}`.match(way) ?? [];
     if (!back) wrong.push(`${scene.id}: no way back was printed`);
