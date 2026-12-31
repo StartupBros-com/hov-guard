@@ -2715,7 +2715,12 @@ func short(store string) []string {
 		return nil
 	}
 	keep.Record(map[string]any{"via": "copies", "reason": "disk full", "path": store})
-	return []string{fmt.Sprintf("hov-guard: less than %d MB is free on the disk with %s, so of the files that Git does not hold only those under %d KB are copied before a command until there is more. Copies made before are still there.", spareDisk>>20, store, small>>10)}
+	free, _ := unused(store)
+	what := "none of the files that Git does not hold is copied before a command"
+	if most := tiny(free) >> 10; most > 0 {
+		what = fmt.Sprintf("of the files that Git does not hold only those under %d KB are copied before a command", most)
+	}
+	return []string{fmt.Sprintf("hov-guard: less than %d MB is free on the disk with %s, so %s until there is more. Copies made before are still there.", spareDisk>>20, store, what)}
 }
 
 // Folders and files a build, an install or a system makes again. Also in package git, as
@@ -2925,11 +2930,11 @@ func copyFile(from, to string, mode fs.FileMode, size int64, until time.Time) er
 // room reports whether the disk has space for so many bytes more. A small file is copied on a
 // nearly full one too: it takes next to nothing, and that is when agents delete to make room.
 func room(store string, size int64) error {
-	free, err := left(store)
+	free, err := unused(store)
 	if err != nil {
 		return err
 	}
-	if free-size < spareDisk && (size > small || size > free/1000) {
+	if free-size < spareDisk && size > tiny(free) {
 		return syscall.ENOSPC
 	}
 	return nil
@@ -2937,9 +2942,14 @@ func room(store string, size int64) error {
 
 // tight reports whether the disk is too full for more than small files.
 func tight(store string) bool {
-	free, err := left(store)
+	free, err := unused(store)
 	return err != nil || free < spareDisk
 }
+
+// tiny is the largest file that is copied when no more than this is free.
+func tiny(free int64) int64 { return min(small, free/1000) }
+
+var unused = left // a test has a full disk without filling one
 
 // grown adds to the count of bytes copied since the last sweep.
 func grown(store string, added int64) {
