@@ -146,6 +146,13 @@ gemini() { # <share folder> <release folder> <mode> <input>
 check 'Gemini: the program is kept where agy has it' $'--session-start: {}\nexit 0' "$(gemini with-gemini release --session-start '{}')"
 check 'Gemini: and answers' $'--hook: {"a":5}\nexit 0 --hook: {"a":6}\nexit 0' "$(gemini with-gemini empty --hook '{"a":5}') $(gemini with-gemini empty --after '{"a":6}')"
 check 'Gemini: with no program a harmless command runs' 'exit 0' "$(gemini no-gemini empty --hook "$(typed 'git status')")"
+earlier=$tmp/with-old/hov-guard/0.0.1-$os-$arch/hov-guard$exe
+mkdir -p "${earlier%/*}"
+printf '#!/bin/sh\n[ "$1" != --knows ] || exit 2\necho "earlier $1"\n' >"$earlier" && chmod +x "$earlier"
+check 'Gemini: an earlier program that does not know it is not asked' 'exit 2' "$(gemini with-old empty --hook "$(typed 'rm -rf x')" | tail -n 1)"
+check 'Gemini: and the session is told' true "$(gemini with-old empty --session-start '{}' | sed '$d' | jq '.systemMessage | test("not checking commands")')"
+printf '#!/bin/sh\n[ "$*" != "--knows gemini" ] || exit 0\necho "earlier $1"\n' >"$earlier"
+check 'Gemini: one that does is' $'earlier --hook\nexit 0' "$(gemini with-old empty --hook "$(typed 'rm -rf x')")"
 check 'Gemini: and one that looks like a delete is refused' 'gemini extensions disable hov-guard exit 2' "$(gemini no-gemini empty --hook "$(typed 'rm -rf x')" | tee "$tmp/refusal" | turnoff) $(tail -n 1 "$tmp/refusal")"
 printf '#!/bin/sh\nexit 1\n' >"$tmp/with-gemini/hov-guard/$version-$os-$arch/hov-guard$exe"
 check 'Gemini: a check that breaks refuses the command' 'the check itself failed exit 2' \

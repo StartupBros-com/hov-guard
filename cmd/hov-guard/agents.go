@@ -30,6 +30,10 @@ const (
 	patchTool = "apply_patch" // how Codex edits, makes and deletes files
 )
 
+// ownForm holds the agents whose events a program from before their time reads as nothing to
+// check. run.sh asks an earlier version whether it knows them (--knows) before it falls back on it.
+var ownForm = []string{gemini}
+
 // foreign reports an agent other than Claude Code: one that gives a hook no file with which
 // to change the PATH of its shells.
 func (ev event) foreign() bool { return ev.Host != "" }
@@ -94,15 +98,19 @@ func (ev *event) asClaude() {
 		switch ev.Tool {
 		case "run_shell_command":
 			ev.Tool = "Bash"
-			if filepath.IsAbs(ev.Input.Dir) {
-				ev.Cwd = ev.Input.Dir
-			} else {
-				ev.Cwd = filepath.Join(ev.Cwd, ev.Input.Dir)
-			}
+			ev.Cwd = ev.inside(ev.Input.Dir)
 		case "write_file", "replace":
-			ev.Tool = "Write"
+			ev.Tool, ev.Input.File = "Write", ev.inside(ev.Input.File)
 		}
 	}
+}
+
+// inside is a path as the agent means it: from the folder it works in.
+func (ev event) inside(path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(ev.Cwd, path)
 }
 
 // toGemini is the answer in Gemini CLI's form. It takes the tool's input whole, and an "allow"

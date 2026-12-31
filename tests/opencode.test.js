@@ -48,6 +48,17 @@ test("its shells find the stand-ins first", async () => {
   assert.equal(rest.join(":"), process.env.PATH);
 });
 
+test("and on Windows, under the name the program has for it", async () => {
+  const real = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...real, value: "win32" });
+  try {
+    const { standInsFirst } = await import(join(tmp, "ask.js?windows"));
+    assert.match(standInsFirst("x"), /shared-windows-amd64.bin/);
+  } finally {
+    Object.defineProperty(process, "platform", real);
+  }
+});
+
 test("a command is handed over as Claude Code would, and runs as it is when nothing is said", async () => {
   const output = { args: { command: "ls", workdir: "sub", description: "x" } };
   await on["tool.execute.before"](bash, output);

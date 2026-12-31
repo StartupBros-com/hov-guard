@@ -385,6 +385,15 @@ func TestGemini(t *testing.T) {
 	if told := said(t, got, "hookSpecificOutput", "additionalContext"); !strings.Contains(told, ".env") {
 		t.Errorf("after rm .env: %q", got)
 	}
+
+	if err := os.WriteFile(filepath.Join(repo, "plan.md"), []byte("first this\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.in("--hook", event("AfterTool", "write_file", map[string]any{"file_path": "plan.md", "content": "first this\n"}, // which may be relative
+		map[string]any{"returnDisplay": map[string]any{"originalContent": "", "isNewFile": true}}), gemini)
+	if copies, _ := filepath.Glob(filepath.Join(p.data, "copies/*", filepath.Base(repo)+"-*", "files", "plan.md")); len(copies) != 1 {
+		t.Errorf("copies of a file it wrote: %q", copies)
+	}
 }
 
 // The extensions for these put the stand-ins on the PATH of every shell, so a script needs no line.

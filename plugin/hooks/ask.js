@@ -7,8 +7,10 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("run.sh", import.meta.url));
 const data = join(process.env.XDG_DATA_HOME || join(homedir(), ".local/share"), "hov-guard");
-const processor = { x64: "amd64", arm64: "arm64" }[process.arch];
-const standIns = join(data, "sessions", `shared-${process.platform}-${processor}`, "bin");
+// The names that Go has for them. Windows on ARM runs the program for the other processor.
+const system = process.platform === "win32" ? "windows" : process.platform;
+const processor = system === "windows" ? "amd64" : { x64: "amd64", arm64: "arm64" }[process.arch];
+const standIns = join(data, "sessions", `shared-${system}-${processor}`, "bin");
 
 // What a script calls is checked too: rm, git, terraform and the like are looked up in our folder first.
 export function standInsFirst(path = "") {

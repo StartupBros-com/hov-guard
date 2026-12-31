@@ -65,11 +65,20 @@ folder=$data/$version-$system-$machine
 program=$folder/hov-guard$exe
 [ ! -x "$program" ] || exec "$program" "$mode"
 
+agent=${HOV_GUARD_AGENT-}
+# These two run the hooks of Claude Code, and name the data folder a second time.
+[ "$agent" != '' ] || [ "${PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=codex
+[ "$agent" != '' ] || [ "${COPILOT_PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=copilot
 older() { # the program an earlier version of the plugin left here
+  found=
   for earlier in "$data"/*-"$system-$machine/hov-guard$exe"; do
-    [ ! -x "$earlier" ] || program=$earlier
+    [ ! -x "$earlier" ] || found=$earlier
   done
-  [ -x "$program" ]
+  [ -n "$found" ] || return 1
+  case $agent in gemini) # omp and agy have it there too: one from before it knew this agent lets everything through
+    "$found" --knows "$agent" </dev/null >/dev/null 2>&1 || return 1 ;;
+  esac
+  program=$found
 }
 if [ -n "$after" ]; then
   older || exit 0
@@ -79,10 +88,6 @@ fi
 input=$(cat)
 name=hov-guard-$system-$machine
 want=$(sed -n "s/^\([0-9a-f]\{64\}\)  $name\$/\1/p" "$here/programs.sha256")
-agent=${HOV_GUARD_AGENT-}
-# These two run the hooks of Claude Code, and name the data folder a second time.
-[ "$agent" != '' ] || [ "${PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=codex
-[ "$agent" != '' ] || [ "${COPILOT_PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=copilot
 # Plugins are kept in a folder with the name of the marketplace they came from.
 market=hov-guard from=$(printf '%s' "$here" | tr '\\' /) # Windows hands over C:\Users\...
 case $from in
