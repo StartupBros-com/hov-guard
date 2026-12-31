@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || js
 
 // Package host turns the names Git Bash gives files on Windows into the ones Windows knows,
 // and back. Elsewhere a file has one name.

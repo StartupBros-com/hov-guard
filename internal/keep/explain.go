@@ -7,9 +7,9 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/StartupBros-com/hov-guard/internal/host"
 	"github.com/StartupBros-com/hov-guard/internal/host/filepath"
 	"github.com/StartupBros-com/hov-guard/internal/host/os"
 )
@@ -173,7 +173,7 @@ func Record(row map[string]any) {
 	}
 	// Opened so that neither the open nor the write can wait: a pipe or a device where
 	// the file should be gets no record.
-	f, err := os.OpenFile(filepath.Join(dir, "rm-refusals.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY|syscall.O_NONBLOCK, 0o600)
+	f, err := os.OpenFile(filepath.Join(dir, "rm-refusals.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY|host.NoWait, 0o600)
 	if err != nil {
 		return
 	}

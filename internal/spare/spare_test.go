@@ -3627,8 +3627,8 @@ func TestARecentBackupRedirectedOnto(t *testing.T) {
 	had := "\x1f\x8b\x00" + strings.Repeat("what was in the orders\x00", 100)
 	for command, told := range map[string]bool{
 		"echo new >DIR/monday.sql":                 true,
-		"false | gzip >DIR/week.sql.gz":          true,
-		"cat DIR/today >DIR/week.sql.gz":         false, // as large as before: kept, not told
+		"false | gzip >DIR/week.sql.gz":            true,
+		"cat DIR/today >DIR/week.sql.gz":           false, // as large as before: kept, not told
 		"echo new >DIR/notes.txt":                  false, // no backup
 		"echo more >>DIR/monday.sql":               false,
 		"echo new | tee DIR/monday.sql >/dev/null": false, // only a redirect counts

@@ -18,9 +18,9 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/StartupBros-com/hov-guard/internal/host"
 	"github.com/StartupBros-com/hov-guard/internal/host/filepath"
 	"github.com/StartupBros-com/hov-guard/internal/host/os"
 	"github.com/StartupBros-com/hov-guard/internal/standin"
@@ -43,7 +43,7 @@ var (
 func Main(args []string) {
 	if os.Getenv(switchVar) != "off" {
 		// A reader of standard error that has gone must not end this process.
-		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+		signal.Notify(make(chan os.Signal, 1), host.BrokenPipe)
 		c := resolve(args)
 		lost, files := c.erases()
 		if lost != nil {
