@@ -133,9 +133,14 @@ export async function ask({ module, Go, files, event, scope = globalThis }) {
     HOME: '/home/you', USER: 'you', LOGNAME: 'you', LANG: 'C.UTF-8', PATH: '/usr/local/bin:/usr/bin:/bin',
     CLAUDE_PLUGIN_DATA: '/home/you/.claude/plugins/data/hov-guard-hov-guard', CLAUDE_ENV_FILE: '/run/you/sessionstart-hook-1.sh',
   };
-  go.exit = () => {};
+  let code = 0;
+  go.exit = (given) => {
+    code = given;
+  };
   await go.run(await WebAssembly.instantiate(module, go.importObject));
   // Go's own timers outlive the program, and each would fail when it went off.
   for (const timer of go._scheduledTimeouts.values()) clearTimeout(timer);
+  // One that crashed has said nothing, which would read as a command that may run.
+  if (code !== 0) throw new Error(`hov-guard stopped with ${code}`);
   return out;
 }

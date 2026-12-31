@@ -116,6 +116,7 @@ type decider struct {
 	broken   string              // where the first of them stops being shell, and why
 	unseen   bool                // one of them runs where the stand-in is not on PATH
 	busy     bool                // the command has run something that could write a Terraform plan
+	acted    bool                // a command came by that may make a folder or read a file, see onto.go
 	unsteady map[string]bool     // the variables whose value cannot be followed, see vars.go
 	disks    map[string]diskHeld // what the script's variables hold, as far as it is a disk, see disks.go
 	defined  map[string]bool     // the functions the command defines
@@ -552,6 +553,7 @@ func (d *decider) stmt(st *syntax.Stmt, sh *shell) {
 	switch c := st.Cmd.(type) {
 	case *syntax.CallExpr:
 		d.call(st, c, sh)
+		d.acted = d.acted || !idle(c)
 	case *syntax.DeclClause:
 		for _, a := range c.Args {
 			if why := unhooked(a); why != "" && sh.skip == "" {

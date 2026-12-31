@@ -13,10 +13,12 @@ import (
 
 // ontoOneName refuses a loop that moves one file after another to the same name, where that
 // name is no folder: `for f in *.csv; do mv "$f" archive; done` with no folder archive leaves
-// the last file alone, under that name. It speaks only where all of that is certain.
+// the last file alone, under that name. It speaks only where all of that is certain, so not
+// when another command comes before the moves or between them: it can make the folder, or be
+// done with the file by the time the next one takes its place.
 func (d *decider) ontoOneName(loop *syntax.ForClause, sh *shell) {
 	each, ok := loop.Loop.(*syntax.WordIter)
-	if !ok || !each.InPos.IsValid() || d.away || d.box || sh.cwd == "" {
+	if !ok || !each.InPos.IsValid() || d.away || d.box || d.acted || sh.cwd == "" {
 		return
 	}
 	var call *syntax.CallExpr
@@ -25,29 +27,31 @@ func (d *decider) ontoOneName(loop *syntax.ForClause, sh *shell) {
 		if !ok || len(c.Args) == 0 {
 			return // something else decides what is moved, or how often
 		}
-		switch c.Args[0].Lit() {
-		case "cd", "pushd", "break", "exit", "return", "mkdir":
-			return
-		case "mv":
-			if call == nil && len(c.Assigns) == 0 {
-				call = c
-			}
+		if call == nil && len(c.Assigns) == 0 && c.Args[0].Lit() == "mv" {
+			call = c
 		}
 	}
-	if call == nil {
+	busy := false
+	syntax.Walk(loop, func(node syntax.Node) bool {
+		if c, ok := node.(*syntax.CallExpr); ok && c != call {
+			busy = busy || !idle(c) || slices.Contains([]string{"cd", "pushd", "popd"}, called(c))
+		}
+		return !busy
+	})
+	if call == nil || busy {
 		return
 	}
 	var operands []*syntax.Word
 	for _, arg := range call.Args[1:] {
 		switch option := arg.Lit(); {
-		case option == "-f" || option == "-v" || option == "-u" || option == "-fv" || option == "-vf" || option == "--":
+		case option == "-f" || option == "-v" || option == "-fv" || option == "-vf" || option == "--":
 		case strings.HasPrefix(option, "-"):
-			return // -n, -i and -b take nothing; -t names a folder, or fails
+			return // -n, -i, -u and -b can spare a file; -t names a folder, or fails
 		default:
 			operands = append(operands, arg)
 		}
 	}
-	if len(operands) != 2 || !holds(operands[0], each.Name.Value) {
+	if len(operands) != 2 || !justThat(operands[0], each.Name.Value) {
 		return
 	}
 	to := d.read(operands[1])
@@ -61,14 +65,19 @@ func (d *decider) ontoOneName(loop *syntax.ForClause, sh *shell) {
 		return filepath.Join(sh.cwd, path)
 	}
 	name := from(to.text)
-	if info, err := os.Stat(name); err == nil && info.IsDir() {
+	info, err := os.Stat(name)
+	if err == nil && info.IsDir() {
 		return
+	}
+	instead := "Give each file a name of its own, or name a folder."
+	if err != nil {
+		instead = "If it should be a folder, make it first: mkdir -p " + quoted(name) + " && ... . Otherwise give each file a name of its own."
 	}
 	if info, err := os.Stat(filepath.Dir(name)); err != nil || !info.IsDir() {
 		return // mv fails
 	}
-	// Anything else in the command that speaks of the name may make the folder.
-	if base := filepath.Base(name); strings.Count(d.typed, base) > 1 {
+	// A test for the folder that comes first decides whether any of this runs.
+	if to := int(loop.End().Offset()); to > len(sh.src) || strings.Count(sh.src[:to], filepath.Base(name)) > 1 {
 		return
 	}
 	var files []string
@@ -100,16 +109,41 @@ func (d *decider) ontoOneName(loop *syntax.ForClause, sh *shell) {
 	}
 	d.refuse(answer{Rule: ruleOnto, Fixed: true}, refused,
 		"This loop moves "+strconv.Itoa(len(files))+" files one after another to "+name+", which is not a folder: each takes the place of the one before, and only the last is left.",
-		"If it should be a folder, make it first: mkdir -p "+quoted(name)+" && ... . Otherwise give each file a name of its own.")
+		instead)
 }
 
-// holds reports a word with that variable in it.
-func holds(word *syntax.Word, name string) (found bool) {
-	syntax.Walk(word, func(node syntax.Node) bool {
-		if p, ok := node.(*syntax.ParamExp); ok && p.Param != nil && p.Param.Value == name {
-			found = true
+// idle reports a command that makes no folder and reads no file.
+func idle(c *syntax.CallExpr) bool {
+	switch called(c) {
+	case "", ":", "true", "echo", "printf", "pwd", "ls", "test", "[", "sleep", "date", "set", "shopt", "unset", "cd", "pushd", "popd":
+		return true
+	}
+	return false
+}
+
+// called is the command as it is written, "" for one that only sets variables.
+func called(c *syntax.CallExpr) string {
+	if len(c.Args) == 0 {
+		return ""
+	}
+	if name := c.Args[0].Lit(); name != "" {
+		return name
+	}
+	return "?"
+}
+
+// justThat reports a word that is that variable and nothing else.
+func justThat(word *syntax.Word, name string) bool {
+	parts := word.Parts
+	if len(parts) == 1 {
+		if quotes, ok := parts[0].(*syntax.DblQuoted); ok {
+			parts = quotes.Parts
 		}
-		return !found
-	})
-	return found
+	}
+	if len(parts) != 1 {
+		return false
+	}
+	p, ok := parts[0].(*syntax.ParamExp)
+	return ok && p.Param != nil && p.Param.Value == name && !p.Excl && !p.Length && !p.Width &&
+		p.Index == nil && p.Slice == nil && p.Repl == nil && p.Exp == nil
 }

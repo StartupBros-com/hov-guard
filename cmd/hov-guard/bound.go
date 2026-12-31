@@ -23,6 +23,8 @@ var (
 		regexp.MustCompile(`(?m)(?:^|;)[ \t]*([A-Za-z_*][\w \t*]*(?:,[ \t]*[\w \t*]*)+)=[^=]`),
 		regexp.MustCompile(`(?:\b(?:const|let|var)[ \t]*|(?m:^|;)[ \t]*)[\[{(]([^\]})\n]*)[\]})][ \t]*=[^=>]`),
 	}
+	// A method takes its parameters without a word in front: { clean(d) { ... } }
+	method     = regexp.MustCompile(`\b(\w+)[ \t]*\(([^()\n]*)\)[ \t]*\{`)
 	identifier = regexp.MustCompile(`[A-Za-z_]\w*`)
 
 	pythonImport = regexp.MustCompile(`\bfrom[ \t]+(?:shutil|distutils\.dir_util)[ \t]+import[ \t]*(\([^)]*\)|[^\n;]+)`)
@@ -57,7 +59,7 @@ func found(code string, python bool, what *regexp.Regexp) (all [][]int) {
 // renamed writes the calls of a delete function under another name back to its own.
 func renamed(code, language string) string {
 	python := strings.HasPrefix(language, "python")
-	names := map[string]string{}
+	names, assigned := map[string]string{}, []string(nil)
 	imports, taken, assigns := pythonImport, importedAs, pythonAssign
 	if !python {
 		if language == "ruby" || language == "perl" || language == "php" {
@@ -72,9 +74,12 @@ func renamed(code, language string) string {
 	}
 	for _, m := range found(code, python, assigns) {
 		names[code[m[2]:m[3]]] = code[m[4]:m[5]]
+		assigned = append(assigned, code[m[2]:m[3]])
 	}
 	for name, own := range names {
-		if name == own {
+		// One that is defined or given something again is a function of the code's own.
+		again := regexp.MustCompile(`\b(?:def|function|class)[ \t]+` + name + `\b|\b` + name + `[ \t]*=[^=>]`)
+		if n := len(found(code, python, again)); name == own || n > 1 || n == 1 && !slices.Contains(assigned, name) {
 			continue
 		}
 		calls := found(code, python, regexp.MustCompile(`\b`+name+`\(`))
@@ -112,6 +117,13 @@ func bindings(code string, python bool) map[string]string {
 			}
 		}
 	}
+	for _, m := range found(code, python, method) {
+		if word := code[m[2]:m[3]]; !python && word != "if" && word != "while" && word != "switch" {
+			for _, name := range identifier.FindAllString(code[m[4]:m[5]], -1) {
+				times[name] += 2
+			}
+		}
+	}
 	for name := range values {
 		if times[name] != 1 {
 			delete(values, name)
@@ -140,7 +152,14 @@ func statement(code string, python bool) string {
 				return strings.TrimSpace(code[:i])
 			}
 			depth--
-		case '\n', ';', ',':
+		case '\n':
+			// JavaScript goes on where a line ends in an operator, or the next starts with one.
+			next, before := strings.TrimLeft(code[i:], " \t\r\n"), strings.TrimSpace(code[:i])
+			goes := !python && (before == "" || strings.HasSuffix(before, "+") || next != "" && strings.ContainsRune("+-*/%.?:&|^<>=,([", rune(next[0])) && !strings.HasPrefix(next, "//"))
+			if depth == 0 && !goes {
+				return before
+			}
+		case ';', ',':
 			if depth == 0 {
 				return strings.TrimSpace(code[:i])
 			}
