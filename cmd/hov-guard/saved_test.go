@@ -124,14 +124,14 @@ func TestTheLineThatSavesFirst(t *testing.T) {
 		}
 	}
 	for _, cmd := range []string{
-		`doppler run -- psql "$DATABASE_URL" -c 'DROP TABLE orders'`, `bash -c 'psql shop -c "DROP TABLE orders"'`, `echo 'TRUNCATE orders' | psql shop`, `psql shop < drop.sql -c 'DROP TABLE orders'`, `psql shop -c "TRUNCATE $t"`, `psql shop -c "\c other" -c "TRUNCATE orders"`,
+		`doppler run -- psql "$DATABASE_URL" -c 'DROP TABLE orders'`, `bash -c 'psql shop -c "DROP TABLE orders"'`, `echo 'TRUNCATE orders' | psql shop`, `psql shop < drop.sql -c 'DROP TABLE orders'`, `psql shop -c "TRUNCATE $t"`,
 	} {
 		if refused := newDecider().decide(request{Command: cmd, Cwd: "/work"}); refused.Fixed || !strings.Contains(refused.Message, spellOut) || strings.Contains(refused.Message, "f=~/") {
 			t.Errorf("%s\nwas refused with %+v", cmd, refused)
 		}
 	}
 	for _, cmd := range []string{
-		`psql "$DATABASE_URL" -c 'DROP DATABASE shop'`, `mysql -e 'DROP TABLE orders'`, `docker exec db sh -c "psql -c 'DROP TABLE orders'"`,
+		`psql "$DATABASE_URL" -c 'DROP DATABASE shop'`, `mysql -e 'DROP TABLE orders'`, `docker exec db sh -c "psql -c 'DROP TABLE orders'"`, `psql shop -c '\c other' -c "TRUNCATE orders"`,
 	} {
 		if refused := newDecider().decide(request{Command: cmd, Cwd: "/work"}); !refused.Fixed || savesFirst(refused) {
 			t.Errorf("%s\nwas refused with %+v", cmd, refused)
