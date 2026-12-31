@@ -22,6 +22,8 @@ var (
 	kindLine = regexp.MustCompile(`(?m)^kind\s*:\s*["']?([A-Za-z]+)`)
 	nameLine = regexp.MustCompile(`(?m)^metadata:.*\n(?:[ \t]+.*\n)*?[ \t]+name\s*:\s*["']?([^\s"',}]+)`)
 	listItem = regexp.MustCompile(`(?m)^\s*-\s+["']?([^\s"'#:]+)["']?\s*(?:#.*)?$`)
+	listLine = regexp.MustCompile(`(?m)^\s*(?:resources|bases|components)\s*:\s*\[([^\]]*)\]`)
+	remark   = regexp.MustCompile(`(?m)(^|[ \t])#.*$`)
 )
 
 const (
@@ -59,9 +61,18 @@ func (d *decider) manifests(run running, l line, input shellInputData, sh *shell
 			for _, name := range []string{"kustomization.yaml", "kustomization.yml", "Kustomization"} {
 				if content, err := os.ReadFile(filepath.Join(full, name)); err == nil {
 					left--
+					var names []string
 					for _, item := range listItem.FindAllStringSubmatch(string(content), -1) {
-						if !filepath.IsAbs(item[1]) {
-							read(full+"/"+item[1], true, depth+1)
+						names = append(names, item[1])
+					}
+					for _, line := range listLine.FindAllStringSubmatch(remark.ReplaceAllString(string(content), ""), -1) {
+						for _, name := range strings.Split(line[1], ",") {
+							names = append(names, strings.Trim(name, " \t\r\n\"'"))
+						}
+					}
+					for _, name := range names {
+						if name != "" && !filepath.IsAbs(name) {
+							read(full+"/"+name, true, depth+1)
 						}
 					}
 				}
