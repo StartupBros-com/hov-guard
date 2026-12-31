@@ -253,15 +253,17 @@ func TestDecideDrivers(t *testing.T) {
 	} {
 		for _, hash := range []bool{true, false} {
 			long = long[:min(len(long), most)]
-			// A busy machine can be slow once, so only the fastest of three counts.
+			// What takes half a second on a laptop took 2.8 on a busy build machine, three times in a
+			// row. A pattern that starts over at every character takes minutes on either.
+			const limit = 8 * time.Second
 			took := time.Hour
-			for try := 0; try < 3 && took > 2*time.Second; try++ {
+			for try := 0; try < 3 && took > limit; try++ {
 				began := time.Now()
 				emptied(pg+long, hash, func(string) []string { return nil })
 				servers(pg+long, hash)
 				took = min(took, time.Since(began))
 			}
-			if took > 2*time.Second {
+			if took > limit {
 				t.Errorf("reading the %d characters of %q took %s", len(long), name, took)
 			}
 		}
