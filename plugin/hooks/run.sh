@@ -113,6 +113,7 @@ case $agent in
     esac
     ;;
   gemini) off=$off'gemini extensions disable hov-guard' ;;
+  hermes) off=$off'hermes plugins disable hov-guard' ;;
   omp) off=$off"omp plugin uninstall hov-guard@$market" ;;
   opencode) off="${off}take hov-guard out of the plugin list in ~/.config/opencode/opencode.json" ;;
   pi) off=$off'pi remove git:github.com/StartupBros-com/hov-guard@stable' ;;

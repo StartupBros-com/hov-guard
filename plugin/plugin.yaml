@@ -1,0 +1,11 @@
+name: hov-guard
+version: "0.1.32"
+description: Refuses the few commands nothing can bring back, keeps copies of what a command throws away, and lets everything else through.
+author: House of Vibe
+license: MIT
+homepage: https://github.com/StartupBros-com/hov-guard
+provides_hooks:
+  - on_session_start
+  - pre_llm_call
+  - pre_tool_call
+  - transform_tool_result

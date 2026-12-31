@@ -19,9 +19,9 @@ import (
 
 // The plugin also runs in other agents. Codex and Copilot CLI hand its hooks what Claude Code
 // does, or nearly. agy (Antigravity CLI) and Gemini CLI have forms of their own, which are
-// turned into Claude Code's here and back. omp, OpenCode and Pi have no hooks but extensions:
-// the plugin's (plugin/hooks/omp.js and its neighbours) send Claude Code's form and apply the
-// answer.
+// turned into Claude Code's here and back. omp, OpenCode, Pi and Hermes Agent have no hooks but
+// extensions: the plugin's (plugin/hooks/omp.js and its neighbours, plugin/__init__.py) send
+// Claude Code's form and apply the answer.
 
 const (
 	agy       = "agy"
@@ -30,6 +30,7 @@ const (
 	crush     = "crush"
 	gemini    = "gemini"
 	grok      = "grok"
+	hermes    = "hermes"
 	patchTool = "apply_patch" // how Codex edits, makes and deletes files
 )
 
@@ -335,7 +336,7 @@ func pathFile(bin string) string { return filepath.Join(filepath.Dir(bin), "path
 func (ev event) front(bin, command string) string {
 	load := ". " + quoted(pathFile(bin))
 	switch ev.Host {
-	case codex, agy, "omp":
+	case codex, agy, "omp", hermes:
 		return load + " || exit\n"
 	case grok:
 		if strings.Contains(strings.NewReplacer("&&", "", ">&", "", "&>", "").Replace(command), "&") {
