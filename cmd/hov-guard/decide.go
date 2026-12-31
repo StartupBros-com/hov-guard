@@ -64,6 +64,7 @@ type answer struct {
 const (
 	ruleUnchecked  = "unchecked"      // a removal nothing checks, of a folder that is not written out
 	ruleDisk       = "disk"           // writing over a disk or a partition of this machine
+	ruleOnto       = "move"           // moving several files to one name that is no folder
 	ruleWSL        = "distribution"   // deleting a whole WSL distribution
 	ruleCloud      = "infrastructure" // destroying cloud servers and their disks
 	ruleRepo       = "repository"     // deleting a repository, a release, an issue or a gist on GitHub
@@ -627,6 +628,7 @@ func (d *decider) stmt(st *syntax.Stmt, sh *shell) {
 		})
 	case *syntax.ForClause:
 		sh.forget(c)
+		d.ontoOneName(c, sh)
 		d.loop(sh, func(in *shell) {
 			in.over = in.over || in.overMigrations(c)
 			d.stmts(c.Do, in)
