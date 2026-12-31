@@ -56,6 +56,18 @@ chmod +x "$tmp/bin/curl"
 check 'the program another session has put there meanwhile stays' "theirs: $(typed 'rm -rf x')"$'\nexit 0' \
   "$(PATH="$tmp/bin:$PATH" run overtaken release --hook "$(typed 'rm -rf x')")"
 
+# Not every agent waits for the start of its session, so a first command can come while that downloads.
+mkdir "$tmp/slow"
+printf '#!/bin/sh\nsleep 2\ncat "%s"\n' "$tmp/release/$name.gz" >"$tmp/slow/curl"
+chmod +x "$tmp/slow/curl"
+PATH="$tmp/slow:$PATH" run arriving release --session-start '{}' >/dev/null &
+while ! ls "$tmp/arriving/$version-$os-$arch"/new.* >/dev/null 2>&1; do sleep 0.1; done
+check 'a command waits for the program that its session is downloading' "--hook: $(typed 'cp a .env')"$'\nexit 0' "$(run arriving empty --hook "$(typed 'cp a .env')")"
+wait
+mkdir -p "$tmp/cut-off/$version-$os-$arch"
+touch -t 202601010000 "$tmp/cut-off/$version-$os-$arch/new.a1b2c3"
+check 'and not for one that was cut off' 'exit 0' "$(run cut-off empty --hook "$(typed 'cp a .env')")"
+
 # What this home folder holds from other machines and from other versions
 other=darwin; [ "$os" = linux ] || other=linux
 mkdir -p "$tmp/shared/$version-$other-$arch" "$tmp/shared/$version-$os-other"

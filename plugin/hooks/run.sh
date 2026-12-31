@@ -157,6 +157,15 @@ deletes() { # what the agent typed looks like a delete; its description of the c
     grep -Eiq '(^|[^a-z0-9_]|\\[nrt])(rm|dd|mkfs[a-z0-9.]*|[sc]?fdisk|sgdisk|parted|blkdiscard|deletion|pg_dropcluster|no-backup|shred|wipefs|truncate|rmtree|rmsync|[lpv][gv]remove|(delete|destroy|drop|purge|prune|remove|reset|clean|terminate|uninstall|flush)[a-z]*|down|rb|push|checkout|restore|(terraform|tofu|pulumi)[^;&|]* (apply|up)|repo edit|(rmdir|rd|del|erase) [^;&|]*/[sq]|(rmdir|rd|del|erase|ri) ([^;&|]* )?-r[a-z]*|(clear|format|initialize)-(disk|volume)|diskpart)([^a-z0-9_]|$)|>[^;&|]*(\.ssh/|/dev/([shv]d|xvd|nvme|disk|mapper))'
 }
 
+arrives() { # the program, which the start of this session is downloading: not every agent waits for that
+  left=20
+  while [ $left -gt 0 ] && [ -n "$(find "$folder" -name 'new.*' -mmin -1 2>/dev/null)" ]; do
+    sleep 1
+    left=$((left - 1))
+  done
+  [ -x "$program" ]
+}
+
 if [ "$mode" != --hook ]; then
   fetch 45 || older || unchecked "its program could not be downloaded from GitHub and saved in $data. The next session tries again. Until then, commands that look like a delete are refused. $off"
 elif older; then
@@ -174,6 +183,6 @@ elif deletes; then
   [ -n "$agent" ] || on="$on What a script calls is checked from the next new session."
   say PreToolUse "$on"
 else
-  exit 0
+  arrives || exit 0
 fi
 printf '%s' "$input" | "$program" "$mode"

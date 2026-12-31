@@ -328,7 +328,7 @@ A removal whose path nobody can read from the command (`rm -rf "$DIR"`) is refus
 
 ### When the check cannot run
 
-The first session after an install or an update downloads the program. If that fails, commands that look like a delete are refused and everything else runs. In Claude Code, a command is refused at once when the program is there but crashes. If it hangs, the command waits up to 30 seconds and is then refused. Codex, Copilot CLI, Gemini CLI, omp and agy decide themselves what a hook that hangs means, and may run the command. OpenCode and Pi wait for it, and Grok and Crush refuse the command after 30 seconds at most. More in [the plugin's page](../README.md#if-the-download-fails).
+The first session after an install or an update downloads the program. A command that comes meanwhile waits for it, for 20 seconds at most, because not every agent waits for the start of its session. If the download fails, commands that look like a delete are refused and everything else runs. In Claude Code, a command is refused at once when the program is there but crashes. If it hangs, the command waits up to 30 seconds and is then refused. Codex, Copilot CLI, Gemini CLI, omp and agy decide themselves what a hook that hangs means, and may run the command. OpenCode and Pi wait for it, and Grok and Crush refuse the command after 30 seconds at most. More in [the plugin's page](../README.md#if-the-download-fails).
 
 **What it costs.** The check has eight seconds to answer, and mostly takes a tenth of one. The rest is for a machine that stalls. When a search below a very large folder runs out of time, a removal the stand-in will judge anyway is allowed, and one that nothing else judges is refused.
 
