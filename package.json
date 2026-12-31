@@ -1,0 +1,21 @@
+{
+  "name": "hov-guard",
+  "version": "0.1.31",
+  "description": "Block destructive shell commands like terraform destroy and attempts to delete your home folder. Recover small files Git missed, including .env, from local copies. This is an accident guard, not a sandbox.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "repository": "github:StartupBros-com/hov-guard",
+  "files": [
+    "plugin"
+  ],
+  "main": "./plugin/hooks/opencode.js",
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./plugin/hooks/pi.js"
+    ]
+  }
+}

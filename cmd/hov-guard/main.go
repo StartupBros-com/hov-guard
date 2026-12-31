@@ -263,6 +263,11 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	case len(os.Args) == 3 && os.Args[1] == "--knows":
+		if !slices.Contains(ownForm, os.Args[2]) {
+			os.Exit(1)
+		}
+		return
 	case len(os.Args) == 4 && os.Args[1] == spare.Pack:
 		spare.Commits(os.Args[2], os.Args[3])
 		return

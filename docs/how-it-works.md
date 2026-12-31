@@ -8,7 +8,7 @@ hov-guard stops an AI agent from destroying what nobody can get back. This page 
 - [The command check](#the-command-check): judges a command before it runs.
 - [The file copies](#the-file-copies): refuse nothing and keep what Git does not hold.
 - [On Windows](#on-windows)
-- [The plugin in Codex, agy and omp](#the-plugin-in-codex-agy-and-omp-linux-and-macos)
+- [The plugin in other agents](#the-plugin-in-other-agents-linux-and-macos)
 
 [compare/](../compare/README.md) runs 848 invented commands against hov-guard, DCG and three more guards in a sandbox and reports what is left afterwards.
 
@@ -58,7 +58,7 @@ rm: Careful: Git finds 2 commits (the newest from 2026-12-20) in it that no remo
 
 `HOV_GUARD_REMOVE` takes resolved absolute paths, separated like `PATH`. It clears the named folder and nothing else: not the folder that holds it and not another checkout. Set on the command the agent ran, it reaches the `rm` inside a script that command starts. For a linked worktree the message warns that even `git worktree remove` can lose edits hidden from status. The rows marked "no" have no override, and their message tells the agent to stop and ask instead of reaching for another tool. The one exception is a repository deleted through the API on this machine: there the message points to `gh repo delete`.
 
-**Where it runs.** The plugin puts a folder of links, named `rm`, `git`, `terraform` and so on, that lead to its one program. In Claude Code that folder goes first on the `PATH` of the session's shells when the session starts, and in omp the plugin's extension puts it there, so every script those shells start finds it. In a Claude Code session that was open when the plugin was installed, only what the agent types is checked. Codex and agy get it [only for a command that needs it](#the-plugin-in-codex-agy-and-omp-linux-and-macos). Claude Code ships an `rm` stand-in of its own (`~/.claude/rm-guard/<id>/rm`) and puts it ahead; the two chain, and each call passes through both. For one command, `HOV_GUARD_RM=off` hands the call straight on.
+**Where it runs.** The plugin puts a folder of links, named `rm`, `git`, `terraform` and so on, that lead to its one program. In Claude Code that folder goes first on the `PATH` of the session's shells when the session starts, and in omp, OpenCode and Pi the plugin's extension puts it there, so every script those shells start finds it. In a Claude Code session that was open when the plugin was installed, only what the agent types is checked. Codex, Copilot CLI, Gemini CLI and agy get it [only for a command that needs it](#the-plugin-in-other-agents-linux-and-macos). Claude Code ships an `rm` stand-in of its own (`~/.claude/rm-guard/<id>/rm`) and puts it ahead; the two chain, and each call passes through both. For one command, `HOV_GUARD_RM=off` hands the call straight on.
 
 A call costs 1 to 2 ms more than `rm` alone (300 calls each on one workstation: 3.7 ms against 1.7 ms to make and remove a folder, 2.0 ms against 0.9 ms for a missing file). Removing a linked worktree also runs `git status` and, if that is clean, `git ls-files` to find skipped entries.
 
@@ -70,7 +70,7 @@ go build -o /tmp/hov-rm-ask/hov-rm ./cmd/hov-rm
 /tmp/hov-rm-ask/hov-rm -rf ./build     # "hov-guard would let this rm run."
 ```
 
-**What it does not see.** Only a program that finds `rm` through `PATH` reaches it. These remove files without doing that: `/bin/rm` and `/usr/bin/rm` called by full path, `command -p rm` and, where sudo sets a `PATH` of its own, `sudo rm`, what runs under `systemd-run`, `tmux` or `screen` or in a login shell (`bash -lc`) whose start-up files set `PATH`, a script that resets `PATH` or runs under `env -i`, a shell alias or function named `rm`, `find -delete`, `rsync --delete`, `git clean`, and a program that removes files itself, as Python's `shutil.rmtree` does. It runs only where its folder is put on `PATH`: the shells of Claude Code and omp, the commands in Codex and agy that get [the extra line](#the-plugin-in-codex-agy-and-omp-linux-and-macos), and what those start. Nothing here puts it on the `PATH` of a terminal, a cron job or any other systemd unit. It knows nothing of cloud resources: a `terraform destroy` or a provider's delete call is outside it. [The command check](#the-command-check) covers some of these cases in what the agent types.
+**What it does not see.** Only a program that finds `rm` through `PATH` reaches it. These remove files without doing that: `/bin/rm` and `/usr/bin/rm` called by full path, `command -p rm` and, where sudo sets a `PATH` of its own, `sudo rm`, what runs under `systemd-run`, `tmux` or `screen` or in a login shell (`bash -lc`) whose start-up files set `PATH`, a script that resets `PATH` or runs under `env -i`, a shell alias or function named `rm`, `find -delete`, `rsync --delete`, `git clean`, and a program that removes files itself, as Python's `shutil.rmtree` does. It runs only where its folder is put on `PATH`: the shells of Claude Code, omp, OpenCode and Pi, the commands in Codex, Copilot CLI, Gemini CLI and agy that get [the extra line](#the-plugin-in-other-agents-linux-and-macos), and what those start. Nothing here puts it on the `PATH` of a terminal, a cron job or any other systemd unit. It knows nothing of cloud resources: a `terraform destroy` or a provider's delete call is outside it. [The command check](#the-command-check) covers some of these cases in what the agent types.
 
 Among the calls that do reach it, these go through:
 
@@ -324,11 +324,11 @@ Careful: Git finds 2 commits (the newest from 2026-12-20) in it that no remote h
 
 ### When a path is not written out
 
-A removal whose path nobody can read from the command (`rm -rf "$DIR"`) is refused only when the stand-in will not judge it either. In Claude Code the hook loads the files that the session's shells load and asks which `rm` they find. It does not count on the stand-in when `HOV_GUARD_RM=off`, or when the command may give the name `rm` to another program (it changes `PATH`, or uses `hash`, `alias`, `enable` or a function named `rm`). In Codex, agy and omp it [puts a line in front of the command](#the-plugin-in-codex-agy-and-omp-linux-and-macos) that puts the stand-ins first on `PATH`, and then counts on them.
+A removal whose path nobody can read from the command (`rm -rf "$DIR"`) is refused only when the stand-in will not judge it either. In Claude Code the hook loads the files that the session's shells load and asks which `rm` they find. It does not count on the stand-in when `HOV_GUARD_RM=off`, or when the command may give the name `rm` to another program (it changes `PATH`, or uses `hash`, `alias`, `enable` or a function named `rm`). In the other agents it [puts a line in front of the command](#the-plugin-in-other-agents-linux-and-macos) that puts the stand-ins first on `PATH`, and then counts on them.
 
 ### When the check cannot run
 
-The first session after an install or an update downloads the program. If that fails, commands that look like a delete are refused and everything else runs. In Claude Code, a command is refused at once when the program is there but crashes. If it hangs, the command waits up to 30 seconds and is then refused. Codex, omp and agy decide themselves what a hook that hangs means, and may run the command. More in [the plugin's page](../README.md#if-the-download-fails).
+The first session after an install or an update downloads the program. If that fails, commands that look like a delete are refused and everything else runs. In Claude Code, a command is refused at once when the program is there but crashes. If it hangs, the command waits up to 30 seconds and is then refused. Codex, Copilot CLI, Gemini CLI, omp and agy decide themselves what a hook that hangs means, and may run the command. OpenCode and Pi wait for it. More in [the plugin's page](../README.md#if-the-download-fails).
 
 **What it costs.** The check has three seconds to answer. When a search below a very large folder runs out of time, a removal the stand-in will judge anyway is allowed, and one that nothing else judges is refused.
 
@@ -413,22 +413,28 @@ A Windows agent and one in WSL can work in the same folder under two names (`C:\
 
 `go test ./...` runs there too, and [`tests/git-bash.sh`](../tests/git-bash.sh) `<hov-guard.exe>` is a session in Git Bash. CI does both.
 
-## The plugin in Codex, agy and omp (Linux and macOS)
+## The plugin in other agents (Linux and macOS)
 
-One plugin serves four agents. [`cmd/hov-guard/agents.go`](../cmd/hov-guard/agents.go) turns what each of them hands a hook into Claude Code's form, and the answer back.
+One plugin serves all of them. [`cmd/hov-guard/agents.go`](../cmd/hov-guard/agents.go) turns what each of them hands a hook into Claude Code's form, and the answer back.
 
 | | Hooks | How the agent hears of a loss |
 | --- | --- | --- |
 | Codex | [`hooks/hooks.json`](../plugin/hooks/hooks.json), as in Claude Code. A patch that deletes files is judged as the `rm` of those files | as in Claude Code; not when the command went to the background |
 | agy (Antigravity CLI) | [`hooks.json`](../plugin/hooks.json) at the root of the plugin, the only place agy reads. [`run.sh`](../plugin/hooks/run.sh) always answers there, because agy runs a command whose hook fails | at the end of the command's result |
+| Copilot CLI | [`hooks/hooks.json`](../plugin/hooks/hooks.json), as in Claude Code. It names the shell and the file tools as Claude Code does. Some models change files with a patch, which arrives as an `Edit` with nothing but the text of the patch | after the command's result, from a field of its own (`additionalContext` outside `hookSpecificOutput`) |
+| Gemini CLI | [`hooks/hooks.json`](../hooks/hooks.json) and [`gemini-extension.json`](../gemini-extension.json) at the root of this repository, where an extension has to have them. It runs a command whose hook fails with anything but 2, so `run.sh` answers 2 there | after the command's result |
+| OpenCode | [`hooks/opencode.js`](../plugin/hooks/opencode.js), a plugin that the [`package.json`](../package.json) of this repository names | at the end of the command's result |
+| Pi | [`hooks/pi.js`](../plugin/hooks/pi.js), an extension that the same file names. It is the one for omp, which comes from Pi, with the two differences between them | at the end of the command's result |
 | omp | [`hooks/omp.js`](../plugin/hooks/omp.js), an extension, because omp does not read a plugin's hook file. It covers `bash` and the Python and JavaScript cells of `eval`, with what they hand to `sh()` | as in Claude Code |
 
-**The stand-ins.** omp lets its extension set the `PATH` of its shells, so there, as in Claude Code, every script finds them. Codex and agy do not: a hook can only change the command. A command gets one more line in front, which loads a file that sets `PATH`, when it needs that:
+**The stand-ins.** omp, Pi and OpenCode let an extension set the `PATH` of their shells, so there, as in Claude Code, every script finds them. Codex, Copilot CLI, Gemini CLI and agy do not: a hook can only change the command. A command gets one more line in front, which sets `PATH`, when it needs that:
 
 - when it removes something that is known only once it runs, such as `rm -r "$(cat target)"`, which would be refused otherwise;
 - when it hands any program a script file, or asks for a `make` target or a `package.json` script, in which `rm`, `git`, `terraform` or another program with a stand-in is named, or which starts a further script. The same goes for a script that nobody can read beforehand: a file that is not there yet, a name in a variable, or one that comes through a pipe.
 
-Every other command stays as it was typed ([`cmd/hov-guard/scripts.go`](../cmd/hov-guard/scripts.go)). In those two agents, a program that calls `rm` from compiled code and a script that hides the name are not seen, nor are other task files, such as a `Rakefile`.
+Every other command stays as it was typed ([`cmd/hov-guard/scripts.go`](../cmd/hov-guard/scripts.go)). In those four agents, a program that calls `rm` from compiled code and a script that hides the name are not seen, nor are other task files, such as a `Rakefile`.
+
+In Codex and agy the line loads a file that sets `PATH`. In Copilot CLI and Gemini CLI it is `export PATH=…:"$PATH"`: both hold each part of a command against the user's rules, and neither asks about that one. They get the changed command without a word on whether it may run, because an "allow" from a hook would skip the question to the user.
 
 Codex holds a command against the user's own rules word by word. A `forbidden` or `prompt` rule still holds behind the line, since the line has nothing in it to fill in. An `allow` rule holds only when the line's own two commands have one too; without that, the command runs in the sandbox like any other. agy matches its rules on each part of a command, so its rules hold behind the line as well.
 

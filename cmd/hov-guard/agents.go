@@ -9,32 +9,140 @@ import (
 	"io"
 	"io/fs"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/StartupBros-com/hov-guard/internal/host/filepath"
 	"github.com/StartupBros-com/hov-guard/internal/host/os"
 )
 
-// The plugin also runs in Codex, agy (Antigravity CLI) and omp. Codex hands its hooks what
-// Claude Code does. agy has a form of its own, which is turned into Claude Code's here and
-// back. omp has no hooks but extensions: the plugin's (plugin/hooks/omp.js) sends
-// Claude Code's form and applies the answer.
+// The plugin also runs in other agents. Codex and Copilot CLI hand its hooks what Claude Code
+// does, or nearly. agy (Antigravity CLI) and Gemini CLI have forms of their own, which are
+// turned into Claude Code's here and back. omp, OpenCode and Pi have no hooks but extensions:
+// the plugin's (plugin/hooks/omp.js and its neighbours) send Claude Code's form and apply the
+// answer.
 
 const (
 	agy       = "agy"
+	codex     = "codex"
+	copilot   = "copilot"
+	gemini    = "gemini"
 	patchTool = "apply_patch" // how Codex edits, makes and deletes files
 )
 
+// ownForm holds the agents whose events a program from before their time reads as nothing to
+// check. run.sh asks an earlier version whether it knows them (--knows) before it falls back on it.
+var ownForm = []string{gemini}
+
 // foreign reports an agent other than Claude Code: one that gives a hook no file with which
 // to change the PATH of its shells.
-func (ev event) foreign() bool {
-	return ev.Host != "" || inCodex()
+func (ev event) foreign() bool { return ev.Host != "" }
+
+// onPath reports an agent whose extension puts the stand-ins on the PATH of every shell.
+func (ev event) onPath() bool { return slices.Contains([]string{"omp", "opencode", "pi"}, ev.Host) }
+
+// hostOf is the agent whose hook this is, when what it hands over does not tell. run.sh names
+// most of them. Codex and Copilot CLI run the hooks of Claude Code: each names the plugin's data
+// folder a second time, in a variable of its own.
+func hostOf() string {
+	name, data := os.Getenv("HOV_GUARD_AGENT"), os.Getenv("CLAUDE_PLUGIN_DATA")
+	switch {
+	case name != "" || data == "":
+	case data == os.Getenv("PLUGIN_DATA"):
+		return codex
+	case data == os.Getenv("COPILOT_PLUGIN_DATA"):
+		return copilot
+	}
+	return name
 }
 
-// inCodex: Codex alone names a plugin's data folder twice.
-func inCodex() bool {
-	data := os.Getenv("PLUGIN_DATA")
-	return data != "" && data == os.Getenv("CLAUDE_PLUGIN_DATA")
+// input is what the tool of an agent is given, by the names that Claude Code has for it and the
+// ones that others have. Copilot CLI hands a patch over as a bare text.
+type input struct {
+	Command string `json:"command"`
+	Goes    bool   `json:"run_in_background"`
+	File    string `json:"file_path"`
+	Book    string `json:"notebook_path"`
+
+	Path   string `json:"path"`          // Copilot CLI
+	Mode   string `json:"mode"`          // Copilot CLI: "async"
+	Dir    string `json:"dir_path"`      // Gemini CLI: where this one runs, when that is not the agent's folder
+	Behind bool   `json:"is_background"` // Gemini CLI
+}
+
+func (in *input) UnmarshalJSON(raw []byte) error {
+	if json.Unmarshal(raw, &in.Command) == nil {
+		return nil
+	}
+	type plain input
+	return json.Unmarshal(raw, (*plain)(in))
+}
+
+// asClaude puts what Copilot CLI and Gemini CLI hand a hook into the words of Claude Code.
+func (ev *event) asClaude() {
+	switch ev.Host {
+	case copilot:
+		ev.Response = ev.Result
+		ev.Input.File = cmp.Or(ev.Input.File, ev.Input.Path)
+		// A command that takes longer than the agent waits for goes on in the background too.
+		ev.Input.Goes = ev.Input.Mode == "async" || bytes.Contains(ev.Result, []byte("<command with shellId: "))
+		if ev.Tool == "Edit" && strings.HasPrefix(strings.TrimSpace(ev.Input.Command), "*** Begin Patch") {
+			ev.Tool = patchTool
+		}
+		if ev.Parent != "" { // a helper has a session of its own, and names the agent that started it
+			ev.Session = ev.Parent
+		}
+	case gemini:
+		ev.Name = cmp.Or(map[string]string{"BeforeTool": "PreToolUse", "AfterTool": "PostToolUse"}[ev.Name], ev.Name)
+		ev.Input.Goes = ev.Input.Behind
+		switch ev.Tool {
+		case "run_shell_command":
+			ev.Tool = "Bash"
+			ev.Cwd = ev.inside(ev.Input.Dir)
+		case "write_file", "replace":
+			ev.Tool, ev.Input.File = "Write", ev.inside(ev.Input.File)
+		}
+	}
+}
+
+// inside is a path as the agent means it: from the folder it works in.
+func (ev event) inside(path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(ev.Cwd, path)
+}
+
+// toGemini is the answer in Gemini CLI's form. It takes the tool's input whole, and an "allow"
+// is left out: the user's own rules decide about a command that may run.
+func (r reply) toGemini() map[string]any {
+	said, more := map[string]any{}, map[string]any{}
+	if r.Decision == "deny" {
+		said["decision"], said["reason"] = "deny", r.Reason
+	}
+	if r.Input != nil {
+		more["tool_input"] = r.Input
+	}
+	if r.Context != "" {
+		more["additionalContext"] = r.Context
+	}
+	if len(more) > 0 {
+		more["hookEventName"] = map[string]string{"PreToolUse": "BeforeTool", "PostToolUse": "AfterTool"}[r.Event]
+		said["hookSpecificOutput"] = more
+	}
+	return said
+}
+
+// whole is the input of the tool as the agent gave it, with this command in it.
+func (ev event) whole(command string) map[string]any {
+	var asked struct {
+		Input map[string]any `json:"tool_input"`
+	}
+	if json.Unmarshal(ev.raw, &asked) != nil || asked.Input == nil {
+		asked.Input = map[string]any{}
+	}
+	asked.Input["command"] = command
+	return asked.Input
 }
 
 // fromAgy reads what agy hands a hook.
@@ -191,17 +299,24 @@ func (ev event) bring() string {
 			return ""
 		}
 	}
-	return firstLine(bin) + command
+	return ev.firstLine(bin) + command
 }
 
 func pathFile(bin string) string { return filepath.Join(filepath.Dir(bin), "path.sh") }
 
-func firstLine(bin string) string { return ". " + quoted(pathFile(bin)) + " || exit\n" }
+// firstLine loads that file in the agents that have done so from the start. The others hold each
+// part of a command against the user's rules, and know a changed PATH for what it is.
+func (ev event) firstLine(bin string) string {
+	if slices.Contains([]string{codex, agy, "omp"}, ev.Host) {
+		return ". " + quoted(pathFile(bin)) + " || exit\n"
+	}
+	return "export PATH=" + quoted(bin) + ":\"$PATH\"\n"
+}
 
 // asTyped takes that line off again: after a command, these agents hand over what ran.
 func (ev *event) asTyped() {
 	if bin := sharedFolder(); ev.foreign() && ev.Tool == "Bash" && bin != "" {
-		ev.Input.Command = strings.TrimPrefix(ev.Input.Command, firstLine(bin))
+		ev.Input.Command = strings.TrimPrefix(ev.Input.Command, ev.firstLine(bin))
 	}
 	if ev.inWindowsShell() && strings.Contains(ev.Input.Command, "remove-item.ps1") {
 		ev.Input.Command = strings.TrimPrefix(strings.TrimPrefix(ev.Input.Command, ev.winFront()), removeItemLine())

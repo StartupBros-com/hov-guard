@@ -24,7 +24,7 @@ func (p installed) in(mode string, ev map[string]any, env ...string) string {
 	}
 	cmd := exec.Command(p.program, mode)
 	cmd.Stdin = strings.NewReader(string(in))
-	cmd.Env = append(os.Environ(), "CLAUDE_PLUGIN_DATA="+p.data, "PLUGIN_DATA=", "CLAUDE_ENV_FILE=", "PATH="+p.path, "HOME="+p.data, "HOV_GUARD_RM=",
+	cmd.Env = append(os.Environ(), "CLAUDE_PLUGIN_DATA="+p.data, "PLUGIN_DATA=", "COPILOT_PLUGIN_DATA=", "HOV_GUARD_AGENT=", "CLAUDE_ENV_FILE=", "PATH="+p.path, "HOME="+p.data, "HOV_GUARD_RM=",
 		"XDG_STATE_HOME="+p.data+"/state", spare.Switch+"="+p.data+"/copies")
 	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.Output()
@@ -263,6 +263,152 @@ func TestCodex(t *testing.T) {
 	}
 	if got := said(t, p.in("--hook", event("PostToolUse", patchTool, patch), codex), "hookSpecificOutput", "additionalContext"); !strings.Contains(got, ".env") || strings.Contains(got, "made.txt") {
 		t.Errorf("after a patch that deleted .env: %q", got)
+	}
+}
+
+// scripts puts two into the folder: one that deletes, and a plain one.
+func scripts(t *testing.T, folder string) {
+	t.Helper()
+	for name, text := range map[string]string{"clean.sh": "rm -rf \"$1\"\n", "plain.sh": "echo hi\n"} {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Copilot CLI runs the hooks of Claude Code, with names of its own for a few things.
+func TestCopilot(t *testing.T) {
+	p, repo := install(t), someRepository(t)
+	scripts(t, repo)
+	copilot := "COPILOT_PLUGIN_DATA=" + p.data
+	event := func(name, tool string, input any, said string) map[string]any {
+		return map[string]any{"hook_event_name": name, "session_id": "s-1", "cwd": repo, "tool_name": tool, "tool_input": input,
+			"tool_result": map[string]any{"result_type": "success", "text_result_for_llm": said}}
+	}
+	if got := p.in("--session-start", map[string]any{"hook_event_name": "SessionStart", "session_id": "s-1", "cwd": repo, "source": "new"}, copilot); got != "" {
+		t.Errorf("session start: %q", got)
+	}
+	got := p.in("--hook", event("PreToolUse", "Bash", map[string]any{"command": "terraform destroy"}, ""), copilot)
+	if said(t, got, "hookSpecificOutput", "permissionDecision") != "deny" {
+		t.Errorf("terraform destroy: %s", got)
+	}
+	const typed = "sh clean.sh x"
+	got = p.in("--hook", event("PreToolUse", "Bash", map[string]any{"command": typed, "description": "tidy", "mode": "async"}, ""), copilot)
+	if strings.Contains(got, "permissionDecision") { // the user is still asked, and their own rules hold
+		t.Errorf("decided on a command that may run: %s", got)
+	}
+	ran := said(t, got, "hookSpecificOutput", "updatedInput", "command")
+	if first := p.reaches(ran, typed); !strings.HasPrefix(first, "export PATH=") {
+		t.Errorf("the line put in front: %q", first)
+	}
+	if said(t, got, "hookSpecificOutput", "updatedInput", "description") != "tidy" || said(t, got, "hookSpecificOutput", "updatedInput", "mode") != "async" {
+		t.Errorf("the rest of the input: %s", got)
+	}
+	if got := p.in("--hook", event("PreToolUse", "Bash", map[string]any{"command": "sh plain.sh"}, ""), copilot); got != "" {
+		t.Errorf("a plain script: %q", got)
+	}
+
+	// Some models change files with a patch, which comes as a bare text and as an edit.
+	patch := "*** Begin Patch\n*** Delete File: .env\n*** End Patch\n"
+	if got := p.in("--hook", event("PreToolUse", "Edit", patch, ""), copilot); got != "" {
+		t.Errorf("a patch: %q", got)
+	}
+	if err := os.Remove(filepath.Join(repo, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	got = p.in("--hook", event("PostToolUse", "Edit", patch, "Deleted 1 file(s)"), copilot)
+	if told := said(t, got, "additionalContext"); !strings.Contains(told, ".env") { // it reads no other place
+		t.Errorf("after a patch that deleted .env: %q", got)
+	}
+}
+
+func TestCopilotInBackground(t *testing.T) {
+	t.Setenv("CLAUDE_PLUGIN_DATA", "/data")
+	t.Setenv("COPILOT_PLUGIN_DATA", "/data")
+	for text, goes := range map[string]bool{
+		`{"tool_name": "Bash", "tool_input": {"command": "x", "mode": "async"}}`:                                                                                          true,
+		`{"tool_name": "Bash", "tool_input": {"command": "x"}, "tool_result": {"text_result_for_llm": "a\n<command with shellId: 0 is still running after 30 seconds."}}`: true,
+		`{"tool_name": "Bash", "tool_input": {"command": "x"}, "tool_result": {"text_result_for_llm": "a\n<shellId: 0 completed with exit code 0>"}}`:                     false,
+	} {
+		if ev, err := readEvent(strings.NewReader(text)); err != nil || ev.Host != copilot || ev.Input.Goes != goes {
+			t.Errorf("%s: %q, goes on %v, %v", text, ev.Host, ev.Input.Goes, err)
+		}
+	}
+}
+
+func TestGemini(t *testing.T) {
+	p, repo := install(t), someRepository(t)
+	scripts(t, repo)
+	gemini := "HOV_GUARD_AGENT=gemini"
+	event := func(name, tool string, input, response map[string]any) map[string]any {
+		return map[string]any{"hook_event_name": name, "session_id": "s-1", "cwd": repo, "tool_name": tool, "tool_input": input, "tool_response": response}
+	}
+	run := func(command string, more ...string) map[string]any {
+		input := map[string]any{"command": command, "description": "tidy"}
+		for i := 0; i < len(more); i += 2 {
+			input[more[i]] = more[i+1]
+		}
+		return event("BeforeTool", "run_shell_command", input, nil)
+	}
+	if got := p.in("--session-start", map[string]any{"hook_event_name": "SessionStart", "session_id": "s-1", "cwd": repo}, gemini); got != "" {
+		t.Errorf("session start: %q", got)
+	}
+	got := p.in("--hook", run("terraform destroy"), gemini)
+	if said(t, got, "decision") != "deny" || said(t, got, "reason") == "" {
+		t.Errorf("terraform destroy: %s", got)
+	}
+	for from, own := range map[string]string{repo: "/dev", "/": "dev"} { // one command can run in a folder of its own
+		ev := run("rm -rf ../usr", "dir_path", own)
+		ev["cwd"] = from
+		if got := p.in("--hook", ev, gemini); said(t, got, "decision") != "deny" {
+			t.Errorf("from %s, in %s: %s", from, own, got)
+		}
+	}
+	if got := p.in("--hook", run("ls -la"), gemini); got != "" {
+		t.Errorf("ls: %q", got)
+	}
+	const typed = "sh clean.sh x"
+	got = p.in("--hook", run(typed), gemini)
+	if strings.Contains(got, "decision") {
+		t.Errorf("decided on a command that may run: %s", got)
+	}
+	p.reaches(said(t, got, "hookSpecificOutput", "tool_input", "command"), typed)
+	if said(t, got, "hookSpecificOutput", "tool_input", "description") != "tidy" { // it takes the whole input from here
+		t.Errorf("the rest of the input: %s", got)
+	}
+
+	p.in("--hook", run("rm .env"), gemini)
+	if err := os.Remove(filepath.Join(repo, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	got = p.in("--hook", event("AfterTool", "run_shell_command", map[string]any{"command": "rm .env"}, map[string]any{"llmContent": "Output: (empty)"}), gemini)
+	if told := said(t, got, "hookSpecificOutput", "additionalContext"); !strings.Contains(told, ".env") {
+		t.Errorf("after rm .env: %q", got)
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "plan.md"), []byte("first this\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.in("--hook", event("AfterTool", "write_file", map[string]any{"file_path": "plan.md", "content": "first this\n"}, // which may be relative
+		map[string]any{"returnDisplay": map[string]any{"originalContent": "", "isNewFile": true}}), gemini)
+	if copies, _ := filepath.Glob(filepath.Join(p.data, "copies/*", filepath.Base(repo)+"-*", "files", "plan.md")); len(copies) != 1 {
+		t.Errorf("copies of a file it wrote: %q", copies)
+	}
+}
+
+// The extensions for these put the stand-ins on the PATH of every shell, so a script needs no line.
+func TestOnPath(t *testing.T) {
+	p, repo := install(t), someRepository(t)
+	scripts(t, repo)
+	for _, agent := range []string{"omp", "opencode", "pi"} {
+		event := func(command string) map[string]any {
+			return map[string]any{"hook_event_name": "PreToolUse", "session_id": "s-1", "cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": command}, "harness": agent}
+		}
+		if got := p.in("--hook", event("sh clean.sh x")); got != "" {
+			t.Errorf("%s: a script: %q", agent, got)
+		}
+		const later = `rm -rf "$(cat target)"`
+		p.reaches(said(t, p.in("--hook", event(later)), "hookSpecificOutput", "updatedInput", "command"), later)
 	}
 }
 

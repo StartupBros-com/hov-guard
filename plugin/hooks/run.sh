@@ -3,7 +3,7 @@
 # session after an install or an update downloads the one for this system from the
 # plugin's release and checks it against the hash in programs.sha256.
 # --after is the hook after a command: it tells what the command took, and never downloads.
-# A second word names the agent, for the ones that are not Claude Code or Codex, or the
+# A second word names the agent, for the ones that do not run the hooks of Claude Code, or the
 # PowerShell tool.
 if [ "${2-}" = agy ]; then
   # agy lets a command through when its hook fails, so this always answers. It names no data
@@ -20,17 +20,25 @@ if [ "${2-}" = agy ]; then
   fi
   exit 0
 fi
-if [ "${2-}" = powershell ]; then
-  # A failure of this hook does not block, as it does for Bash: on Windows without Git Bash it
-  # can never start. Where it does start, a check that breaks or hangs says no itself.
-  limit=
+if [ "${2-}" = gemini ]; then # which names no data folder either
+  unset PLUGIN_DATA COPILOT_PLUGIN_DATA
+  export HOV_GUARD_AGENT=gemini CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
+  [ "$1" = --hook ] || exec sh "$0" "$1"
+fi
+case ${2-} in powershell | gemini)
+  # A failure of this hook does not block, as it does for Bash in Claude Code: on Windows without
+  # Git Bash it can never start, and Gemini CLI lets the command through. Where it does start, a
+  # check that breaks or hangs says no itself.
+  limit= off='claude plugin disable hov-guard'
+  [ "$2" = powershell ] || off='gemini extensions disable hov-guard'
   [ ! -x /usr/bin/timeout ] || limit='/usr/bin/timeout 25' # hooks.json gives up after 30
   code=0
   $limit sh "$0" "$1" || code=$?
   case $code in 0 | 2) exit "$code" ;; esac
-  echo 'hov-guard could not check this command: the check itself failed. Tell the user. To turn the guard off: claude plugin disable hov-guard' >&2
+  echo "hov-guard could not check this command: the check itself failed. Tell the user. To turn the guard off: $off" >&2
   exit 2
-fi
+  ;;
+esac
 mode=$1 after=
 [ "$mode" != --after ] || mode=--hook after=1
 here=${0%/*}
@@ -57,11 +65,20 @@ folder=$data/$version-$system-$machine
 program=$folder/hov-guard$exe
 [ ! -x "$program" ] || exec "$program" "$mode"
 
+agent=${HOV_GUARD_AGENT-}
+# These two run the hooks of Claude Code, and name the data folder a second time.
+[ "$agent" != '' ] || [ "${PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=codex
+[ "$agent" != '' ] || [ "${COPILOT_PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=copilot
 older() { # the program an earlier version of the plugin left here
+  found=
   for earlier in "$data"/*-"$system-$machine/hov-guard$exe"; do
-    [ ! -x "$earlier" ] || program=$earlier
+    [ ! -x "$earlier" ] || found=$earlier
   done
-  [ -x "$program" ]
+  [ -n "$found" ] || return 1
+  case $agent in gemini) # omp and agy have it there too: one from before it knew this agent lets everything through
+    "$found" --knows "$agent" </dev/null >/dev/null 2>&1 || return 1 ;;
+  esac
+  program=$found
 }
 if [ -n "$after" ]; then
   older || exit 0
@@ -71,24 +88,31 @@ fi
 input=$(cat)
 name=hov-guard-$system-$machine
 want=$(sed -n "s/^\([0-9a-f]\{64\}\)  $name\$/\1/p" "$here/programs.sha256")
-agent=${HOV_GUARD_AGENT-}
-[ "$agent" != '' ] || [ "${PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=codex
 # Plugins are kept in a folder with the name of the marketplace they came from.
 market=hov-guard from=$(printf '%s' "$here" | tr '\\' /) # Windows hands over C:\Users\...
 case $from in
   */cache/plugins/*___hov-guard___*) from=${from##*/cache/plugins/} market=${from%%___*} ;; # omp
+  */installed-plugins/*/hov-guard/*) from=${from##*/installed-plugins/} market=${from%%/*} ;; # Copilot CLI
   */plugins/cache/*/hov-guard/*) from=${from%/hov-guard/*} market=${from##*/} ;;
 esac
 off='To turn the guard off: '
 case $agent in
   agy) off=$off'agy plugin disable hov-guard' ;;
   codex) off=$off"codex plugin remove hov-guard@$market" ;;
+  copilot) off=$off"copilot plugin disable hov-guard@$market" ;;
+  gemini) off=$off'gemini extensions disable hov-guard' ;;
   omp) off=$off"omp plugin uninstall hov-guard@$market" ;;
+  opencode) off="${off}take hov-guard out of the plugin list in ~/.config/opencode/opencode.json" ;;
+  pi) off=$off'pi remove git:github.com/StartupBros-com/hov-guard@stable' ;;
   *) off=$off"claude plugin disable hov-guard@$market" ;;
 esac
 
 say() { # event, message: to the person and to the agent
   [ "$agent" != agy ] || exit 0 # it shows nobody what these two hooks say
+  if [ "$agent" = copilot ]; then # where the agent only gets what stands outside
+    printf '{"systemMessage": "%s", "additionalContext": "%s"}\n' "$2" "$2"
+    exit 0
+  fi
   printf '{"systemMessage": "%s", "hookSpecificOutput": {"hookEventName": "%s", "additionalContext": "%s"}}\n' "$2" "$1" "$2"
   exit 0
 }

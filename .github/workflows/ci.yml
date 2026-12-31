@@ -69,7 +69,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           bash tests/run.test.sh
-          test "$RUNNER_OS" = Windows || node --test tests/omp.test.js
+          test "$RUNNER_OS" = Windows || node --test tests/*.test.js
       - name: The edition for Anthropic's plugin directory
         if: ${{ !cancelled() }}
         run: bash directory/test.sh
