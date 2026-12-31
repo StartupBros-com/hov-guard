@@ -3,10 +3,12 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -76,7 +78,21 @@ class Hermes(unittest.TestCase):
     def test_a_line_in_front(self):
         answers(says(updatedInput={"command": "new"}))
         self.assertEqual(plugin.before(tool_name="terminal", args={"command": "x"}), {"action": "modify", "args": {"command": "new"}})
-        self.assertIsNone(plugin.before(tool_name="execute_code", args={"code": "x"}), "code is not a command that could have one")
+
+    def test_the_same_for_python(self):
+        answers(says(updatedInput={"command": ". '/data/it'\\''s/path.sh' || exit\npython3 -c '…'"}))
+        path = "import os\nprint(os.environ['PATH'])\n"
+        for code in (path, "from __future__ import annotations\n" + path, '"""doc"""\nfrom __future__ import (\n  annotations)\n' + path):
+            changed = plugin.before(tool_name="execute_code", args={"code": code})["args"]["code"]
+            for ran in (changed, plugin.in_front(changed, ". '/data/it'\\''s/path.sh' || exit")):  # a second time adds nothing
+                out = subprocess.run([sys.executable, "-c", ran], env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+                self.assertEqual(out.stdout, "/data/it's/bin:/usr/bin:/bin\n", out.stderr)
+            plugin.after(tool_name="execute_code", args={"code": changed}, result="{}")
+            self.assertEqual(asked()[-1][4]["tool_input"], asked()[-2][4]["tool_input"], "afterwards it is what the agent wrote")
+        changed = plugin.in_front("from __future__ import annotations; x = 1", ". '/data/path.sh' || exit")
+        self.assertEqual(changed.count("\n"), 1, "a last line that does not end")
+        compile(changed, "code", "exec")
+        self.assertTrue(plugin.in_front("not Python (", ". '/data/path.sh' || exit").endswith("\nnot Python ("))
 
     def test_code_is_read_as_the_command_that_runs_it(self):
         plugin.before(tool_name="execute_code", args={"code": "print('a')"})
@@ -93,7 +109,9 @@ class Hermes(unittest.TestCase):
         self.assertEqual((answer, failed), ({}, "its check took more than 0.2 seconds"))
 
     def test_other_tools_and_other_machines_are_left_alone(self):
-        self.assertIsNone(plugin.before(tool_name="read_file", args={"path": "a"}))
+        with unittest.mock.patch.object(plugin, "elsewhere", side_effect=RuntimeError):  # settings that Hermes cannot read
+            self.assertIsNone(plugin.before(tool_name="read_file", args={"path": "a"}))
+            self.assertIsNone(plugin.after(tool_name="read_file", args={"path": "a"}))
         os.environ["TERMINAL_ENV"] = "docker"
         self.addCleanup(os.environ.pop, "TERMINAL_ENV")
         self.assertIsNone(plugin.before(tool_name="terminal", args={"command": "x"}))

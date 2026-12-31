@@ -3,9 +3,12 @@
 It hands hooks/run.sh each command as Claude Code would, and applies the answer.
 """
 
+import ast
 import json
 import logging
 import os
+import re
+import shlex
 import subprocess
 import threading
 from pathlib import Path
@@ -70,12 +73,30 @@ def folder(args, task_id):
     return os.path.join(now, os.path.expanduser(args.get("workdir") or ""))
 
 
+FRONT = re.compile(r"^import os as _hov_guard; _hov_guard\.environ\['PATH'\] = .*\n", re.M)
+
+
+def in_front(code, line):
+    """What the first line of a changed command does, for Python: the programs that the code starts,
+    and the scripts they run, find our rm, git and the like first."""
+    folder = os.path.join(os.path.dirname(shlex.split(line)[1]), "bin")
+    ours = (f"import os as _hov_guard; _hov_guard.environ['PATH'] = _hov_guard.pathsep.join([{folder!r}, *(each for each in "
+            f"_hov_guard.environ.get('PATH', _hov_guard.defpath).split(_hov_guard.pathsep) if each != {folder!r})])")
+    try:  # Python wants an import from __future__ ahead of everything else
+        after_line = max((each.end_lineno for each in ast.parse(code).body
+                          if isinstance(each, ast.ImportFrom) and each.module == "__future__"), default=0)
+    except (SyntaxError, ValueError):
+        after_line = 0
+    lines = code.split("\n")
+    return "\n".join([*lines[:after_line], ours, *lines[after_line:]])
+
+
 def event(name, tool, args, session_id, task_id):
     """A call of a tool that runs something in the words of Claude Code, None for any other tool."""
     if tool == "terminal" and isinstance(args.get("command"), str):
         given = {"command": args["command"], "run_in_background": bool(args.get("background"))}
     elif tool == "execute_code" and isinstance(args.get("code"), str):  # read as the command that would run it
-        given = {"command": "python3 -c '" + args["code"].replace("'", "'\\''") + "'"}
+        given = {"command": "python3 -c '" + FRONT.sub("", args["code"], count=1).replace("'", "'\\''") + "'"}
     else:
         return None
     return {"hook_event_name": name, "session_id": session_id or task_id or "hermes", "cwd": folder(args, task_id),
@@ -83,8 +104,9 @@ def event(name, tool, args, session_id, task_id):
 
 
 def before(tool_name="", args=None, session_id="", task_id="", **_):
-    call = None if elsewhere() else event("PreToolUse", tool_name, args or {}, session_id, task_id)
-    if call is None:
+    args = args or {}
+    call = event("PreToolUse", tool_name, args, session_id, task_id)
+    if call is None or elsewhere():
         return None
     answer, failed = ask("--hook", call)
     if failed:
@@ -93,28 +115,28 @@ def before(tool_name="", args=None, session_id="", task_id="", **_):
     if said.get("permissionDecision") == "deny":
         return {"action": "block", "message": said.get("permissionDecisionReason") or "hov-guard refused this command."}
     changed = (said.get("updatedInput") or {}).get("command")
-    if changed and tool_name == "terminal":
+    if not changed:
+        return None
+    if tool_name == "terminal":
         return {"action": "modify", "args": {"command": changed}}
-    return None
+    return {"action": "modify", "args": {"code": in_front(args["code"], changed.split("\n", 1)[0])}}
 
 
 def after(tool_name="", args=None, result="", session_id="", task_id="", **_):
-    if elsewhere():
-        return None
     args = args or {}
+    call = event("PostToolUse", tool_name, args, session_id, task_id)
+    if call is None and tool_name not in ("write_file", "patch") or elsewhere():
+        return None
     try:
         came = json.loads(result)
     except (TypeError, ValueError):
         came = None
     if not isinstance(came, dict):
         came = {}
-    if tool_name in ("write_file", "patch"):
+    if call is None:
         for path in came.get("files_modified") or []:
             ask("--after", {"hook_event_name": "PostToolUse", "session_id": session_id or task_id or "hermes",
                             "cwd": folder({}, task_id), "tool_name": "Write", "tool_input": {"file_path": path}})
-        return None
-    call = event("PostToolUse", tool_name, args, session_id, task_id)
-    if call is None:
         return None
     if str(came.get("session_id", "")).startswith("proc_"):  # it goes on in the background, asked for or not
         call["tool_input"]["run_in_background"] = True
