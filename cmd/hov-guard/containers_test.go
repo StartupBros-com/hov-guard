@@ -76,8 +76,8 @@ func TestDecideManifests(t *testing.T) {
 		"over/kustomization.yaml":  "resources:\n- ../base\n",
 		"round/kustomization.yaml": "resources:\n- ../round\n",
 		"line/kustomization.yaml":  "kind: Kustomization\nresources: [ \"web.yaml\", '../base', ]\n",
-		"wrap/kustomization.yaml":  "resources: [\n  ../base,\n]\n",
-		"none/kustomization.yaml":  "resources: []\nimages: [../base]\n",
+		"wrap/kustomization.yaml":  "resources: [\n  web.yaml, # [x]\n  # shop\n  ../base,\n]\n",
+		"none/kustomization.yaml":  "resources: []\n# resources: [../base]\nimages: [../base]\n",
 		"list.yaml":                "apiVersion: v1\nitems:\n- apiVersion: v1\n  kind: ConfigMap\n  metadata:\n    name: x\n# the rest\n- apiVersion: v1\n  kind: Namespace\n  metadata:\n    name: shop\nkind: List\n",
 		"deep/er/ns.yaml":          "kind: Namespace\nmetadata:\n  name: shop\n",
 	} {
