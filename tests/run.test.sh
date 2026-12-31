@@ -110,6 +110,13 @@ check 'in omp' 'omp plugin uninstall hov-guard@hov-guard' "$(HOV_GUARD_AGENT=omp
 mkdir -p "$tmp/omp/cache/plugins" && cp -R "$tmp/plugin" "$tmp/omp/cache/plugins/hov___hov-guard___0.1.27"
 check 'in omp, from the marketplace of hov-stack' 'omp plugin uninstall hov-guard@hov' \
   "$(CLAUDE_PLUGIN_DATA="$tmp/none" HOV_GUARD_AGENT=omp HOV_GUARD_DOWNLOADS="$files/empty" sh "$tmp/omp/cache/plugins/hov___hov-guard___0.1.27/hooks/run.sh" --session-start </dev/null | turnoff)"
+check 'in OpenCode' 'take hov-guard out of the plugin list in ~/.config/opencode/opencode.json' "$(HOV_GUARD_AGENT=opencode run none empty --session-start '{}' | turnoff)"
+check 'in Pi' 'pi remove git:github.com/StartupBros-com/hov-guard@stable' "$(HOV_GUARD_AGENT=pi run none empty --session-start '{}' | turnoff)"
+copilot=$tmp/installed-plugins/hov/hov-guard
+mkdir -p "$copilot" && cp -R "$tmp/plugin/." "$copilot/"
+told=$(CLAUDE_PLUGIN_DATA="$tmp/none" COPILOT_PLUGIN_DATA="$tmp/none" HOV_GUARD_DOWNLOADS="$files/empty" sh "$copilot/hooks/run.sh" --session-start </dev/null)
+check 'in Copilot CLI' 'copilot plugin disable hov-guard@hov' "$(turnoff <<<"$told")"
+check 'which reads what the agent is told in one place only' true "$(jq '.additionalContext == .systemMessage' <<<"$told")"
 check 'and what a refusal says too' 'codex plugin remove hov-guard@hov-guard' "$(PLUGIN_DATA="$tmp/none" run none empty --hook "$(typed 'rm -rf x')" | turnoff)"
 
 # agy, which runs a command when its hook fails or says nothing that is JSON
@@ -129,6 +136,20 @@ check 'agy: whatever folder is set' "with-agy/hov-guard/$version-$os-$arch/hov-g
 printf '#!/bin/sh\nexit 1\n' >"$tmp/with-agy/hov-guard/$version-$os-$arch/hov-guard$exe"
 broken=$(agy with-agy release --hook "$(called ls)")
 check 'agy: a check that breaks denies the command' 'deny exit 0' "$(sed '$d' <<<"$broken" | jq -r .decision) $(tail -n 1 <<<"$broken")"
+
+# Gemini CLI, which runs a command when its hook fails with anything but 2, and takes text for a word to the user
+gemini() { # <share folder> <release folder> <mode> <input>
+  local code=0
+  printf '%s' "$4" | XDG_DATA_HOME="$tmp/$1" CLAUDE_PLUGIN_DATA="$tmp/data" HOV_GUARD_DOWNLOADS="$files/$2" sh "$tmp/plugin/hooks/run.sh" "$3" gemini 2>&1 || code=$?
+  echo "exit $code"
+}
+check 'Gemini: the program is kept where agy has it' $'--session-start: {}\nexit 0' "$(gemini with-gemini release --session-start '{}')"
+check 'Gemini: and answers' $'--hook: {"a":5}\nexit 0 --hook: {"a":6}\nexit 0' "$(gemini with-gemini empty --hook '{"a":5}') $(gemini with-gemini empty --after '{"a":6}')"
+check 'Gemini: with no program a harmless command runs' 'exit 0' "$(gemini no-gemini empty --hook "$(typed 'git status')")"
+check 'Gemini: and one that looks like a delete is refused' 'gemini extensions disable hov-guard exit 2' "$(gemini no-gemini empty --hook "$(typed 'rm -rf x')" | tee "$tmp/refusal" | turnoff) $(tail -n 1 "$tmp/refusal")"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/with-gemini/hov-guard/$version-$os-$arch/hov-guard$exe"
+check 'Gemini: a check that breaks refuses the command' 'the check itself failed exit 2' \
+  "$(gemini with-gemini release --hook "$(typed ls)" | grep -o 'the check itself failed\|^exit 2' | xargs)"
 
 # PowerShell, where Claude Code runs the command when the hook fails with anything but 2
 powershell() { # <data folder> <release folder> <input>

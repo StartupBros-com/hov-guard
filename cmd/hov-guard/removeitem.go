@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -68,18 +67,14 @@ func (ev event) withStandIns(calls, saves bool) map[string]any {
 		return nil
 	}
 	saves = saves || keeps
-	var asked struct {
-		Input map[string]any `json:"tool_input"`
-	}
 	line := removeItemLine()
 	if line != "" && !saves && !winSaves.MatchString(ev.Input.Command) {
 		line = ev.winFront() + line
 	}
-	if line == "" || json.Unmarshal(ev.raw, &asked) != nil {
+	if line == "" {
 		return nil
 	}
-	asked.Input["command"] = line + ev.Input.Command
-	return asked.Input
+	return ev.whole(line + ev.Input.Command)
 }
 
 // hides looks for a delete that only shows when the command runs, in the command and in the scripts

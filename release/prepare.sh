@@ -12,7 +12,9 @@ out=$(mktemp -d) || exit 1
 trap 'rm -rf "${out:?}"' EXIT
 bash release/build.sh "$out"
 echo "$version" >plugin/VERSION
-manifest=$(jq --arg v "$version" '.version = $v' plugin/.claude-plugin/plugin.json)
-printf '%s\n' "$manifest" >plugin/.claude-plugin/plugin.json
+for file in plugin/.claude-plugin/plugin.json gemini-extension.json package.json; do
+  manifest=$(jq --arg v "$version" '.version = $v' "$file")
+  printf '%s\n' "$manifest" >"$file"
+done
 { echo '# Built by release/build.sh. CI builds them again before it publishes them.'; cat "$out/SHA256SUMS"; } >plugin/hooks/programs.sha256
 bash release/check.sh

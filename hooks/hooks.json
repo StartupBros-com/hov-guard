@@ -1,0 +1,43 @@
+{
+  "description": "hov-guard in Gemini CLI. The hooks of the other agents are in plugin.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "name": "hov-guard",
+            "type": "command",
+            "command": "sh \"${extensionPath}/plugin/hooks/run.sh\" --session-start gemini",
+            "timeout": 60000
+          }
+        ]
+      }
+    ],
+    "BeforeTool": [
+      {
+        "matcher": "run_shell_command",
+        "hooks": [
+          {
+            "name": "hov-guard",
+            "type": "command",
+            "command": "sh \"${extensionPath}/plugin/hooks/run.sh\" --hook gemini",
+            "timeout": 30000
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "run_shell_command|write_file|replace",
+        "hooks": [
+          {
+            "name": "hov-guard",
+            "type": "command",
+            "command": "sh \"${extensionPath}/plugin/hooks/run.sh\" --after gemini",
+            "timeout": 30000
+          }
+        ]
+      }
+    ]
+  }
+}

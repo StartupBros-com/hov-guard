@@ -14,7 +14,7 @@ A check that reads only the command an agent types sees `make clean`. This one a
 
 We made it after two losses of our own. A test script with an empty variable ran `rm -rf /home` on our main machine. Months before that, a push took a production server's block out of our Terraform files, and the pipeline deleted the server. Nobody had typed a destructive command either time. Run again in sealed containers with hov-guard, the home folder is still there and the push is refused. [How we ran them, and the scores](https://houseofvibe.ai/blog/hov-guard-vs-dcg?utm_source=github&utm_medium=repo&utm_campaign=hov-guard).
 
-It works in Claude Code, Codex, omp and Antigravity CLI, in every permission mode, `bypassPermissions` included.
+It works in Claude Code, Codex, GitHub Copilot CLI, Gemini CLI, OpenCode, Pi, omp and Antigravity CLI, in every permission mode, `bypassPermissions` included.
 
 [Try to break a computer](https://houseofvibe.ai/hov-guard?utm_source=github&utm_medium=repo&utm_campaign=hov-guard#try) with hov-guard on it, in your browser.
 
@@ -41,6 +41,31 @@ Then start `codex`. Where it says "Hooks need review", choose "Trust all and con
 Codex updates plugins by itself when it starts. After any change in one it refuses every command, even `ls`, until you have approved the plugin again. That is why the first line ends in `@codex`: that branch changes only for a fix that matters in Codex. If each command fails with "PreToolUse hook failed", close Codex, start it again and approve.
 
 If you installed it from hov-stack before, it goes on working as you approved it, without updates. To get those, run the two lines above, then `codex plugin remove hov-guard@hov-codex` (or `hov-guard@hov`), and approve once more. If you added [rules for it](#what-differs-between-the-agents), put `hov-guard-hov-guard-codex` in their path.
+
+**GitHub Copilot CLI:**
+
+```bash
+copilot plugin marketplace add StartupBros-com/hov-guard
+copilot plugin install hov-guard@hov-guard
+```
+
+**Gemini CLI:**
+
+```bash
+gemini extensions install https://github.com/StartupBros-com/hov-guard
+```
+
+**OpenCode:**
+
+```bash
+opencode plugin "hov-guard@git+https://github.com/StartupBros-com/hov-guard.git#stable" --global
+```
+
+**Pi:**
+
+```bash
+pi install git:github.com/StartupBros-com/hov-guard@stable
+```
 
 **omp:**
 
@@ -73,10 +98,10 @@ It runs on Linux, macOS and Windows, in WSL or without it. On Windows it needs [
 
 | | What the agent types | What a script calls |
 | --- | --- | --- |
-| Claude Code, omp | checked | checked, however deep the script is |
-| Codex, Antigravity CLI | checked | checked when the script, `make` target or `package.json` script that the agent starts names `rm`, `git`, `terraform` or the like, or starts another script. A script that can't be read beforehand counts too |
+| Claude Code, omp, OpenCode, Pi | checked | checked, however deep the script is |
+| Codex, Copilot CLI, Gemini CLI, Antigravity CLI | checked | checked when the script, `make` target or `package.json` script that the agent starts names `rm`, `git`, `terraform` or the like, or starts another script. A script that can't be read beforehand counts too |
 
-In all four, the small files Git doesn't hold are copied and the agent is told when it lost one. In Codex it is not told about a command that went on in the background.
+In all of them, the small files Git doesn't hold are copied and the agent is told when it lost one. In Codex it is not told about a command that went on in the background.
 
 **Codex and your own rules.** For those scripts, hov-guard puts one line in front of the command. Your `forbidden` and `prompt` rules go on working. If you have told Codex to always allow such a command, for example `make test`, it runs in the sandbox again until you add two lines to `~/.codex/rules/default.rules`, with your own home folder in the first:
 
@@ -87,6 +112,8 @@ prefix_rule(pattern=["exit"], decision="allow")
 
 On a Mac with an Apple processor the folder is `shared-darwin-arm64`.
 
+**Copilot CLI and Gemini CLI ask you as before.** The line that hov-guard puts in front of such a command there sets `PATH` and nothing else. A rule you have for the command, such as `--allow-tool 'shell(make:*)'`, goes on working, and without one you are still asked. To put a file back, Copilot CLI asks you once more, because the copies are outside your project.
+
 ## Coming from DCG
 
 [We scored the two on the same commands](https://houseofvibe.ai/blog/hov-guard-vs-dcg?utm_source=github&utm_medium=repo&utm_campaign=hov-guard), and [three more guards beside them](compare/README.md). Read both before you switch. The short of it:
@@ -96,7 +123,7 @@ On a Mac with an Apple processor the folder is `shared-darwin-arm64`.
 - **DCG's own tests.** Of 706 commands that lose something for good, DCG with its packs saves 676 and hov-guard 503. [What hov-guard lets through there](compare/README.md#the-tests-of-other-guards) is mostly on purpose, but it is a longer list than DCG's.
 - **`curl … | sh`** runs with hov-guard. DCG refuses it most of the time.
 
-1. Install hov-guard as above, in each agent DCG guards for you. DCG also works in agents that hov-guard doesn't, such as Cursor, Copilot and Gemini CLI. Keep it for those, and for Codex, omp and Antigravity CLI on Windows, where we have not tried hov-guard.
+1. Install hov-guard as above, in each agent DCG guards for you. DCG also works in agents that hov-guard doesn't, such as Cursor, VS Code Copilot Chat and Hermes Agent. Keep it for those, and on Windows for every agent but Claude Code, because we have tried hov-guard with no other there.
 2. Close your agents' open sessions, then take DCG out.
 
    **If you are done with DCG**, use its own uninstaller. It asks first, takes DCG out of every agent its installer set up, the ones hov-guard doesn't work in included, and deletes the program. The two options keep your settings and history, which it would delete otherwise:
@@ -126,7 +153,7 @@ On a Mac with an Apple processor the folder is `shared-darwin-arm64`.
 
    Its hook stays there and does nothing. An agent that Claude Code starts, such as `cursor-agent`, gets the line too, so DCG is off in that one as well. `dcg uninstall` is not enough: DCG puts its hook back into Claude Code the next time any agent calls it.
 
-   In the other agents where you installed hov-guard, and only there, take DCG out: for Antigravity CLI run `dcg uninstall --agy`, in omp delete `~/.omp/agent/extensions/dcg-guard.ts`, and in Codex take its entry out of `~/.codex/hooks.json`.
+   In the other agents where you installed hov-guard, and only there, take DCG out: for Antigravity CLI run `dcg uninstall --agy`, in omp delete `~/.omp/agent/extensions/dcg-guard.ts`, and in Codex take its entry out of `~/.codex/hooks.json`. For the others `dcg uninstall --help` names the option.
 3. Open a new session. In Codex, start `codex` and approve: it remembers your approvals by a hook's place in the file, so it can ask about your other hooks once more.
 
 In that order each agent that has hov-guard always has a guard on. While both are, either can refuse a command. To go back, put DCG back first. If you uninstalled it, [install it again](https://github.com/Dicklesworthstone/destructive_command_guard#quick-install-verified-release), which also sets up the agents it finds. If you only switched it off, undo that in each agent (`dcg install`, `--agy` and `--omp`, its entry in Codex, and delete the `DCG_BYPASS` line). Then [remove hov-guard](#update-or-remove-it).
@@ -227,7 +254,7 @@ A GitHub repository can go when you ask for it. The refusal gives your agent one
 - It lets a framework's reset through when it cannot tell which database it is for. For Prisma, Laravel and Drizzle it looks in the project's `.env`, and for code in the environment file that the code loads. `manage.py flush` and `rails db:reset` take the address from their own settings, which it does not read, so there the command has to name production or another machine.
 - It does not guard files that an agent writes with its own file tools. Claude Code has a check of its own there: it does not write over a file that changed since it was read. A patch in Codex that deletes a file is checked.
 - It does not stop an agent from committing to `main`. [git-guard](https://github.com/StartupBros-com/hov-stack/tree/main/plugins/git-guard) does, and the two work together.
-- It checks the shell tools of each agent: Bash, PowerShell and Monitor in Claude Code, `bash` and code cells in omp.
+- It checks the shell tools of each agent: Bash, PowerShell and Monitor in Claude Code, `bash` and code cells in omp, and the one shell tool that each of the others has.
 - PowerShell is read less well than Bash. In every permission mode a folder that is written out is checked, also after a `cd` or in a variable of the same command. A folder that PowerShell has to work out, and what a `.ps1` script deletes, is checked when PowerShell gets there. For that, hov-guard puts one line in front of the command. With permissions bypassed that is any command that could reach such a delete; in the other modes it is only one that hides a delete itself or in a script it starts. A rule that allows one exact command (`PowerShell(.\clean.ps1)`) does not cover that line, so Claude Code asks about such a command once more; a rule for `PowerShell` as a whole covers it. A script started in a new PowerShell process (`powershell -File clean.ps1`) is not checked inside, and in those other modes neither is what a Python or Node script or a `Makefile` starts.
 - An agent on Windows and one in WSL that share a folder each have copies of their own. The edit that one takes from the other is kept, but the message does not say whose it was, and sometimes there is none.
 
@@ -235,7 +262,7 @@ A GitHub repository can go when you ask for it. The refusal gives your agent one
 
 The person is told at the start of the session, and so is the agent. Commands that look like a delete are then refused, and everything else runs. Each new session tries again, and so does each refused command. When that works, what the agent types is checked at once, and what a script calls from the next new session. After an update, the version you had goes on working until the new one is here.
 
-In Claude Code, a command is refused at once when the program is there but crashes. If it hangs, the command waits up to 30 seconds and is then refused. Codex, omp and Antigravity CLI decide themselves what a hook that hangs means, and may run the command.
+In Claude Code, a command is refused at once when the program is there but crashes. If it hangs, the command waits up to 30 seconds and is then refused. In Copilot CLI, Gemini CLI, OpenCode and Pi a check that crashes refuses the command too. Codex, Copilot CLI, Gemini CLI, omp and Antigravity CLI decide themselves what a hook that hangs means, and may run the command. OpenCode and Pi wait for it.
 
 ## What it costs and keeps
 
@@ -249,6 +276,10 @@ It sends nothing about you, your files or your commands anywhere. It uses the ne
 | --- | --- | --- |
 | Claude Code | `claude plugin update hov-guard@hov-guard` | `/plugin uninstall hov-guard@hov-guard` |
 | Codex | by itself when Codex starts; then approve it again | `codex plugin remove hov-guard@hov-guard-codex` |
+| Copilot CLI | `copilot plugin update hov-guard@hov-guard` | `copilot plugin uninstall hov-guard@hov-guard` |
+| Gemini CLI | `gemini extensions update hov-guard` | `gemini extensions uninstall hov-guard` |
+| OpenCode | `rm -rf ~/.cache/opencode/packages/hov-guard@*`, then start OpenCode, which fetches it again | take hov-guard out of the `plugin` list in `~/.config/opencode/opencode.json` |
+| Pi | `pi update --extensions` | `pi remove git:github.com/StartupBros-com/hov-guard@stable` |
 | omp | `omp plugin marketplace update hov-guard`, then `omp plugin upgrade hov-guard@hov-guard` | `omp plugin uninstall hov-guard@hov-guard` |
 | Antigravity CLI | the install line again | `agy plugin uninstall hov-guard` |
 

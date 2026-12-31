@@ -27,24 +27,21 @@ import (
 // needs neither Node nor Go. The harness has hooks/PreToolUse/hov-guard.js for the same
 // job, which also reads the harness's own switches and house rules.
 
-// event is what Claude Code hands a hook, as far as it is used here. Codex and the extension
-// for omp (plugin/hooks/omp.js) send the same; agy's own form is in agents.go.
+// event is what Claude Code hands a hook, as far as it is used here. Codex and the extensions
+// for omp, OpenCode and Pi send the same; what others send is turned into it in agents.go.
 type event struct {
 	Name    string `json:"hook_event_name"`
 	Session string `json:"session_id"`
 	Agent   string `json:"agent_id"` // a helper of that session
 	Tool    string `json:"tool_name"`
 	Cwd     string `json:"cwd"`
-	Input   struct {
-		Command string `json:"command"`
-		Goes    bool   `json:"run_in_background"`
-		File    string `json:"file_path"`
-		Book    string `json:"notebook_path"`
-	} `json:"tool_input"`
+	Input   input  `json:"tool_input"`
 	// What came of it, for a hook that runs after: the one of a command that worked, or the other.
 	Response json.RawMessage `json:"tool_response"`
+	Result   json.RawMessage `json:"tool_result"` // the same in Copilot CLI
 	Error    string          `json:"error"`
-	Host     string          `json:"harness"` // "omp" or "agy"
+	Host     string          `json:"harness"`         // the agent, "" for Claude Code
+	Parent   string          `json:"parent_agent_id"` // Copilot CLI
 	approved bool            // agy is told to ask nothing about this command
 	Mode     string          `json:"permission_mode"`
 
@@ -81,12 +78,16 @@ func (ev event) before() []byte {
 		Type string  `json:"type"`
 		File *string `json:"originalFile"`
 		Book *string `json:"original_file"`
+		Show struct {
+			File *string `json:"originalContent"`
+			New  bool    `json:"isNewFile"`
+		} `json:"returnDisplay"` // Gemini CLI
 	}
 	json.Unmarshal(ev.Response, &said)
-	if text := cmp.Or(said.File, said.Book); text != nil {
+	if text := cmp.Or(said.File, said.Book, said.Show.File); text != nil {
 		return []byte(*text)
 	}
-	if said.Type == "create" {
+	if said.Type == "create" || said.Show.New {
 		return []byte{}
 	}
 	return nil
@@ -101,8 +102,10 @@ func readEvent(in io.Reader) (ev event, err error) {
 		ev = from
 	} else {
 		err = json.Unmarshal(raw, &ev)
+		ev.Host = cmp.Or(ev.Host, hostOf())
 	}
 	ev.raw = raw
+	ev.asClaude()
 	ev.asTyped()
 	return ev, err
 }
@@ -120,8 +123,17 @@ func (ev event) answer(out io.Writer, r reply) error {
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
 	r.Event = cmp.Or(ev.Name, "PreToolUse")
-	if ev.Host == agy {
+	switch ev.Host {
+	case agy:
 		return enc.Encode(ev.toAgy(r))
+	case gemini:
+		return enc.Encode(r.toGemini())
+	case copilot:
+		said := map[string]any{"hookSpecificOutput": &r}
+		if r.Context != "" { // it does not look for this one inside
+			said["additionalContext"], r.Context = r.Context, ""
+		}
+		return enc.Encode(said)
 	}
 	return enc.Encode(map[string]reply{"hookSpecificOutput": r})
 }
@@ -196,7 +208,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 	}
 	if folder := sessionFolder(ev.Session); ev.runs() && folder != "" && !ev.foreign() {
 		lateTools(filepath.Join(folder, links))
-	} else if ev.Host == "omp" {
+	} else if ev.onPath() {
 		lateTools(sharedFolder())
 	}
 	if !ev.runs() || ev.Name == "PostToolUse" || ev.Name == "PostToolUseFailure" {
@@ -208,7 +220,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 	}
 	judge := func() (*decider, answer) {
 		d := newDecider()
-		d.plugin, d.cells, d.brings = true, ev.Host == "omp", ev.foreign() && ev.Host != "omp" || ev.unasked()
+		d.plugin, d.cells, d.brings = true, ev.Host == "omp", ev.foreign() && !ev.onPath() || ev.unasked()
 		d.native = ev.Tool == powerShell && req.Command != ev.Input.Command
 		return d, d.decide(req)
 	}
@@ -258,7 +270,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 		r := reply{Input: in} // and no word on whether it may run
 		if !ev.unasked() {
 			r.Context = "hov-guard put a line in front of this command, because it can delete something that only shows when it runs. The line has hov-guard look at each folder first. " +
-				"If Claude Code refuses the command, a rule for this exact command does not cover that line: tell the user, who can allow it or run it in a terminal."
+				"If the command is refused now, a rule for this exact command does not cover that line: tell the user, who can allow it or run it in a terminal."
 		}
 		return ev.answer(out, r)
 	}
@@ -269,7 +281,10 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 		return ev.copies(out)
 	}
 	ev.copies(io.Discard) // which says nothing before a command
-	return ev.answer(out, reply{Decision: "allow", Input: map[string]any{"command": with}})
+	if slices.Contains([]string{codex, agy, "omp"}, ev.Host) {
+		return ev.answer(out, reply{Decision: "allow", Input: map[string]any{"command": with}})
+	}
+	return ev.answer(out, reply{Input: ev.whole(with)}) // an "allow" would answer for the user
 }
 
 // Each session has a folder of links under the names of the programs this one stands in

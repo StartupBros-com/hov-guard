@@ -4,8 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(cat plugin/VERSION)
-manifest=$(jq -r .version plugin/.claude-plugin/plugin.json)
-[ "$manifest" = "$version" ] || { echo "plugin/VERSION says $version and plugin.json $manifest. Run release/prepare.sh." >&2; exit 1; }
+for file in plugin/.claude-plugin/plugin.json gemini-extension.json package.json; do
+  manifest=$(jq -r .version "$file")
+  [ "$manifest" = "$version" ] || { echo "plugin/VERSION says $version and $file $manifest. Run release/prepare.sh." >&2; exit 1; }
+done
 
 if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
   # Released. The sources may be ahead of it, but the hashes are the ones of its programs.
