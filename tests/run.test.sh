@@ -180,7 +180,7 @@ SessionStart with-crush/hov-guard/crush/hooks/run.sh --session-start crush"
   echo 0.0.1 >"$tmp/with-crush/hov-guard/crush/VERSION"; mkdir "$tmp/with-crush/hov-guard/crush/VERSION.$$"
   check 'Crush: with an update that fails the version from before goes on' "$wanted" "$(crush with-crush 2>/dev/null | grep -v ^with-crush)"
   check 'Crush: and that is said' "hov-guard could not update: it could not write to $tmp/with-crush/hov-guard/crush. The version from before goes on working" "$(crush with-crush 2>&1 | grep 'could not update')"
-  mkdir -p "$tmp/half-crush/hov-guard/crush/hooks/run.sh/in-the-way" "$tmp/half-crush/hov-guard/crush/hooks/run.sh.$$/x"
+  mkdir -p "$tmp/half-crush/hov-guard/crush/hooks/programs.sha256.$$" # after run.sh, and before VERSION
   check 'Crush: what could not be written is said, and tried again' "hov-guard is not checking commands: it could not write to $tmp/half-crush/hov-guard/crush"$'\n'"/usr/bin:/bin" "$(crush half-crush 2>&1 | grep -v 'Is a directory')"
   check 'Crush: and not taken for done' 'no VERSION' "$([ -e "$tmp/half-crush/hov-guard/crush/VERSION" ] || echo no VERSION)"
 }

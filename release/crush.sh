@@ -19,7 +19,7 @@ cat <<'BODY'
   [ ! -r "$at/VERSION" ] || read -r had <"$at/VERSION"
   if [ "$had" != "$version" ]; then
     mkdir -p "$at/hooks" && unpack "$at" || {
-      [ -f "$at/hooks/run.sh" ] || { echo "hov-guard is not checking commands: it could not write to $at" >&2; return 0; }
+      [ -f "$at/VERSION" ] || { echo "hov-guard is not checking commands: it could not write to $at" >&2; return 0; }
       echo "hov-guard could not update: it could not write to $at. The version from before goes on working" >&2
     }
   fi

@@ -7,7 +7,7 @@ hov_guard() {
   [ ! -r "$at/VERSION" ] || read -r had <"$at/VERSION"
   if [ "$had" != "$version" ]; then
     mkdir -p "$at/hooks" && unpack "$at" || {
-      [ -f "$at/hooks/run.sh" ] || { echo "hov-guard is not checking commands: it could not write to $at" >&2; return 0; }
+      [ -f "$at/VERSION" ] || { echo "hov-guard is not checking commands: it could not write to $at" >&2; return 0; }
       echo "hov-guard could not update: it could not write to $at. The version from before goes on working" >&2
     }
   fi
@@ -206,11 +206,11 @@ printf '%s' "$input" | "$program" "$mode"
 END_OF_FILE
 cat >"$at/hooks/programs.sha256.$$" <<'END_OF_FILE' && mv -f "$at/hooks/programs.sha256.$$" "$at/hooks/programs.sha256" || return 1
 # Built by release/build.sh. CI builds them again before it publishes them.
-1cb820903cb4b36e2336447655e898c73ade3c3409f57d0193a0cb89dc2178e8  hov-guard-darwin-amd64
-04250d3b4f76d07e5b4706a0ffae4522b4d4f0e9147975883bcbbe392a3e160a  hov-guard-darwin-arm64
-68ada7a1b99e2f47b0b31ec25ff68a8eb003738d23c51e0e94da58adfe52c19b  hov-guard-linux-amd64
-b4a794318945797648f0f7aba79ed15746b84e88209c576c2143a7f4f2999009  hov-guard-linux-arm64
-e4f1f880a6e89e5e23aab6b349b6e530a9e569461940e6508174083ec107089c  hov-guard-windows-amd64
+f2399b7a4cb579aa5fac2afd7b9077f4135e779b58ac71921964f04f659f8e38  hov-guard-darwin-amd64
+1fd4dcf594ed48b2249154b1ac94b005be2e7097d44430919fee5869af5dfc4f  hov-guard-darwin-arm64
+67e11ca075917c8f9d938c5a27c89b49a09164bc0b87d95080bb78e36aa79606  hov-guard-linux-amd64
+86c991b28a55768d6ffef3ce01411982a141b572ee28d70c3d0046d884e8360f  hov-guard-linux-arm64
+c13c64e42e9244c56085c77e3469da8f43800612d68e4a1a85ce749666d09984  hov-guard-windows-amd64
 END_OF_FILE
 cat >"$at/VERSION.$$" <<'END_OF_FILE' && mv -f "$at/VERSION.$$" "$at/VERSION" || return 1
 0.1.32

@@ -107,7 +107,7 @@ func (ev *event) asClaude() {
 			ev.Input.Goes = ev.Input.Goes || ev.Tool == "Monitor"
 			ev.Tool = powerShell
 		}
-		ev.Input.Goes = bytes.Contains(ev.Response, []byte(`"type":"BackgroundTaskStarted"`)) || bytes.Contains(ev.Response, []byte(`"signal":"backgrounded"`))
+		ev.Input.Goes = ev.Input.Goes || bytes.Contains(ev.Response, []byte(`"type":"BackgroundTaskStarted"`)) || bytes.Contains(ev.Response, []byte(`"signal":"backgrounded"`))
 	case crush:
 		ev.Tool = cmp.Or(map[string]string{"bash": "Bash", "edit": "Edit", "multiedit": "MultiEdit", "write": "Write"}[ev.Tool], ev.Tool)
 		// After a minute, or what the agent asked for, a command goes on in the background.
