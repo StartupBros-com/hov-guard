@@ -299,7 +299,7 @@ func TestHiddenDeletes(t *testing.T) {
 	}
 	start := time.Now()
 	(event{Tool: powerShell, Cwd: os.Native(l.repo)}).asked(strings.Repeat(`.\dist.ps1; `, 3000))
-	if took := time.Since(start); took > 6*time.Second {
+	if took := time.Since(start); took > patience+3*time.Second {
 		t.Errorf("a long command took %s", took)
 	}
 	for _, mode := range []string{"default", "acceptEdits", "auto", "dontAsk", "plan", ""} {

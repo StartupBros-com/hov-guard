@@ -83,8 +83,10 @@ const (
 )
 
 // How long one command may take to judge. A search below a very large folder can take
-// longer; what happens then depends on whether anything else will check the removal.
-var patience = 3 * time.Second
+// longer; what happens then depends on whether anything else will check the removal. A check
+// takes 0.1 s, but a machine under heavy load can stall for seconds, and then waiting is better
+// than refusing an ordinary command.
+var patience = 8 * time.Second
 
 // Shells inside shells are read this deep.
 const maxDepth = 6

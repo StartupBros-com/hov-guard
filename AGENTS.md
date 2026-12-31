@@ -7,7 +7,7 @@ A guard for coding agents: it refuses the few commands nothing can bring back, k
 - `cmd/hov-guard`: the check. `decide.go` answers for one command, `hook.go` speaks each agent's hook format.
 - `cmd/hov-rm`, `cmd/hov-git`: stand-ins for `rm` and `git`, for a harness that installs them itself.
 - `internal`: `rm`, `git` (the stand-ins), `keep` (what must not go), `spare` (the copies before and after a command), `host` (Windows paths).
-- `plugin`: what is installed. `hooks/run.sh` fetches the program of its version and starts it. `gemini-extension.json`, `hooks` and `package.json` at the root lead Gemini CLI, OpenCode and Pi to it, which install a whole repository.
+- `plugin`: what is installed. `hooks/run.sh` fetches the program of its version and starts it. `gemini-extension.json`, `hooks` and `package.json` at the root lead Gemini CLI, OpenCode and Pi to it, which install a whole repository. Crush takes only `hov-guard.sh`, which `release/crush.sh` makes from `plugin`: run `bash release/crush.sh >hov-guard.sh` after a change there.
 - `compare`: hov-guard, DCG and others on the same invented commands. `directory`: the edition for Anthropic's plugin directory.
 - `docs/how-it-works.md`: every check, its limits and the numbers behind it. Change it with the code.
 

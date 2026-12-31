@@ -56,6 +56,18 @@ chmod +x "$tmp/bin/curl"
 check 'the program another session has put there meanwhile stays' "theirs: $(typed 'rm -rf x')"$'\nexit 0' \
   "$(PATH="$tmp/bin:$PATH" run overtaken release --hook "$(typed 'rm -rf x')")"
 
+# Not every agent waits for the start of its session, so a first command can come while that downloads.
+mkdir "$tmp/slow"
+printf '#!/bin/sh\nsleep 2\ncat "%s"\n' "$tmp/release/$name.gz" >"$tmp/slow/curl"
+chmod +x "$tmp/slow/curl"
+PATH="$tmp/slow:$PATH" run arriving release --session-start '{}' >/dev/null &
+while ! ls "$tmp/arriving/$version-$os-$arch"/new.* >/dev/null 2>&1; do sleep 0.1; done
+check 'a command waits for the program that its session is downloading' "--hook: $(typed 'cp a .env')"$'\nexit 0' "$(run arriving empty --hook "$(typed 'cp a .env')")"
+wait
+mkdir -p "$tmp/cut-off/$version-$os-$arch"
+touch -t 202601010000 "$tmp/cut-off/$version-$os-$arch/new.a1b2c3"
+check 'and not for one that was cut off' 'exit 0' "$(run cut-off empty --hook "$(typed 'cp a .env')")"
+
 # What this home folder holds from other machines and from other versions
 other=darwin; [ "$os" = linux ] || other=linux
 mkdir -p "$tmp/shared/$version-$other-$arch" "$tmp/shared/$version-$os-other"
@@ -157,6 +169,33 @@ check 'Gemini: and one that looks like a delete is refused' 'gemini extensions d
 printf '#!/bin/sh\nexit 1\n' >"$tmp/with-gemini/hov-guard/$version-$os-$arch/hov-guard$exe"
 check 'Gemini: a check that breaks refuses the command' 'the check itself failed exit 2' \
   "$(gemini with-gemini release --hook "$(typed ls)" | grep -o 'the check itself failed\|^exit 2' | xargs)"
+
+# Crush, which runs hov-guard.sh when it starts and gives it a command, hook
+crush() { # <share folder>: the hooks it is given and the PATH it is left with
+  (
+    hook() { echo "$*" | sed -n "s/^add \([A-Za-z]*\) .*--command sh '\(.*\)' \(--[a-z-]* crush\).*/\1 \2 \3/p" | sed "s|$tmp/||"; }
+    XDG_DATA_HOME="$tmp/$1" PATH=/usr/bin:/bin
+    . "../hov-guard.sh"
+    echo "${PATH#"$tmp/"}"
+  )
+}
+wanted="PreToolUse with-crush/hov-guard/crush/hooks/run.sh --hook crush
+PostToolUse with-crush/hov-guard/crush/hooks/run.sh --after crush
+PostToolUseFailure with-crush/hov-guard/crush/hooks/run.sh --after crush
+SessionStart with-crush/hov-guard/crush/hooks/run.sh --session-start crush"
+[ -n "$exe" ] || {
+  check 'Crush: its hooks and its PATH' "$wanted"$'\n'"with-crush/hov-guard/sessions/shared-$os-$arch/bin:/usr/bin:/bin" "$(crush with-crush)"
+  check 'Crush: what it runs is what the plugin has' '' "$(diff -r "hooks/run.sh" "$tmp/with-crush/hov-guard/crush/hooks/run.sh"; diff "VERSION" "$tmp/with-crush/hov-guard/crush/VERSION"; diff "hooks/programs.sha256" "$tmp/with-crush/hov-guard/crush/hooks/programs.sha256")"
+  echo 0.0.1 >"$tmp/with-crush/hov-guard/crush/VERSION"; echo old >"$tmp/with-crush/hov-guard/crush/hooks/run.sh"
+  crush with-crush >/dev/null
+  check 'Crush: an update replaces it' '' "$(diff "hooks/run.sh" "$tmp/with-crush/hov-guard/crush/hooks/run.sh")"
+  echo 0.0.1 >"$tmp/with-crush/hov-guard/crush/VERSION"; mkdir "$tmp/with-crush/hov-guard/crush/VERSION.$$"
+  check 'Crush: with an update that fails the version from before goes on' "$wanted" "$(crush with-crush 2>/dev/null | grep -v ^with-crush)"
+  check 'Crush: and that is said' "hov-guard could not update: it could not write to $tmp/with-crush/hov-guard/crush. The version from before goes on working" "$(crush with-crush 2>&1 | grep 'could not update')"
+  mkdir -p "$tmp/half-crush/hov-guard/crush/hooks/programs.sha256.$$" # after run.sh, and before VERSION
+  check 'Crush: what could not be written is said, and tried again' "hov-guard is not checking commands: it could not write to $tmp/half-crush/hov-guard/crush"$'\n'"/usr/bin:/bin" "$(crush half-crush 2>&1 | grep -v 'Is a directory')"
+  check 'Crush: and not taken for done' 'no VERSION' "$([ -e "$tmp/half-crush/hov-guard/crush/VERSION" ] || echo no VERSION)"
+}
 
 # PowerShell, where Claude Code runs the command when the hook fails with anything but 2
 powershell() { # <data folder> <release folder> <input>

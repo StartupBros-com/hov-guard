@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/StartupBros-com/hov-guard/internal/host"
 	"github.com/StartupBros-com/hov-guard/internal/spare"
 )
 
@@ -396,11 +397,139 @@ func TestGemini(t *testing.T) {
 	}
 }
 
+func TestGrok(t *testing.T) {
+	if host.Windows {
+		t.Skip("its shell there is PowerShell, which gets no line in front")
+	}
+	p, repo := install(t), someRepository(t)
+	scripts(t, repo)
+	grok := "GROK_PLUGIN_DATA=" + p.data
+	event := func(name, tool string, input, response map[string]any) map[string]any { // it says most things twice, once in agy's words
+		own := map[string]string{"PreToolUse": "pre_tool_use", "PostToolUse": "post_tool_use"}[name]
+		return map[string]any{"hookEventName": own, "sessionId": "s-1", "cwd": repo, "toolName": tool, "toolInput": input, "toolResult": response,
+			"hook_event_name": name, "session_id": "s-1", "tool_name": tool, "tool_input": input, "tool_response": response}
+	}
+	if got := p.in("--session-start", map[string]any{"hookEventName": "session_start", "hook_event_name": "SessionStart", "session_id": "s-1", "cwd": repo}, grok); got != "" {
+		t.Errorf("session start: %q", got)
+	}
+	for command, refused := range map[string]bool{"ls # and so on 0a1b [truncated]": true, "ls": false} { // when Grok says that it cut something
+		cut := event("PreToolUse", "run_terminal_command", map[string]any{"command": command}, nil)
+		cut["toolInputTruncated"] = true
+		if got := p.in("--hook", cut, grok); strings.Contains(got, "deny") != refused {
+			t.Errorf("%s: %q", command, got)
+		}
+	}
+	const typed = "sh clean.sh x"
+	for _, tool := range []string{"run_terminal_command", "monitor"} {
+		got := p.in("--hook", event("PreToolUse", tool, map[string]any{"command": "terraform destroy"}, nil), grok)
+		if said(t, got, "hookSpecificOutput", "permissionDecision") != "deny" {
+			t.Errorf("%s: terraform destroy: %s", tool, got)
+		}
+		got = p.in("--hook", event("PreToolUse", tool, map[string]any{"command": typed, "description": "tidy"}, nil), grok)
+		if strings.Contains(got, "permissionDecision") {
+			t.Errorf("%s: decided on a command that may run: %s", tool, got)
+		}
+		ran := said(t, got, "hookSpecificOutput", "updatedInput", "command")
+		first, ok := strings.CutSuffix(ran, " && "+typed) // one line, so that a rule for each part covers it
+		if !ok || !strings.HasPrefix(first, ". ") {
+			t.Errorf("%s: %q", tool, ran)
+		}
+		p.reaches(first+"\n"+typed, typed)
+		if got := p.in("--hook", event("PreToolUse", tool, map[string]any{"command": typed + " 2>&1 && ls"}, nil), grok); !strings.HasSuffix(said(t, got, "hookSpecificOutput", "updatedInput", "command"), " && "+typed+" 2>&1 && ls") {
+			t.Errorf("%s: before a redirect: %q", tool, got)
+		}
+		const both = typed + " & sh clean.sh y"
+		got = p.in("--hook", event("PreToolUse", tool, map[string]any{"command": both}, nil), grok)
+		if first := p.reaches(said(t, got, "hookSpecificOutput", "updatedInput", "command"), both); !strings.HasSuffix(first, " || exit") {
+			t.Errorf("%s: before two commands: %q", tool, first)
+		}
+		if said(t, p.in("--hook", event("PreToolUse", tool, map[string]any{"command": typed, "description": "tidy"}, nil), grok), "hookSpecificOutput", "updatedInput", "description") != "tidy" {
+			t.Errorf("%s: the rest of the input: %s", tool, got)
+		}
+		if got := p.in("--hook", event("PreToolUse", tool, map[string]any{"command": "ls -la"}, nil), grok); got != "" {
+			t.Errorf("%s: ls: %q", tool, got)
+		}
+	}
+
+	p.in("--hook", event("PreToolUse", "run_terminal_command", map[string]any{"command": "rm .env"}, nil), grok)
+	if err := os.Remove(filepath.Join(repo, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	got := p.in("--hook", event("PostToolUse", "run_terminal_command", map[string]any{"command": "rm .env"}, map[string]any{"type": "Bash", "exit_code": 0}), grok)
+	if told := said(t, got, "hookSpecificOutput", "additionalContext"); !strings.Contains(told, ".env") {
+		t.Errorf("after rm .env: %q", got)
+	}
+}
+
+func TestCrush(t *testing.T) {
+	p, repo := install(t), someRepository(t)
+	scripts(t, repo)
+	if err := os.Mkdir(filepath.Join(repo, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	crush := "HOV_GUARD_AGENT=crush"
+	event := func(name, tool string, input map[string]any) map[string]any {
+		return map[string]any{"event": name, "hook_event_name": name, "session_id": "s-1", "cwd": repo, "tool_name": tool, "tool_input": input, "tool_response": "ok"}
+	}
+	got := p.in("--hook", event("PreToolUse", "bash", map[string]any{"command": "terraform destroy"}), crush)
+	if said(t, got, "hookSpecificOutput", "permissionDecision") != "deny" {
+		t.Errorf("terraform destroy: %s", got)
+	}
+	for in, refused := range map[string]bool{"/dev": true, "src": false} { // a command can run in a folder of its own
+		got := p.in("--hook", event("PreToolUse", "bash", map[string]any{"command": "rm -rf ../usr", "working_dir": in}), crush)
+		if strings.Contains(got, "deny") != refused {
+			t.Errorf("in %s: %q", in, got)
+		}
+	}
+	for _, command := range []string{"ls -la", "sh clean.sh x"} { // its shells find the stand-ins
+		if got := p.in("--hook", event("PreToolUse", "bash", map[string]any{"command": command}), crush); got != "" {
+			t.Errorf("%s: %q", command, got)
+		}
+	}
+
+	p.in("--hook", event("PreToolUse", "bash", map[string]any{"command": "rm .env"}), crush)
+	if err := os.Remove(filepath.Join(repo, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	got = p.in("--hook", event("PostToolUseFailure", "bash", map[string]any{"command": "rm .env"}), crush)
+	if told := said(t, got, "hookSpecificOutput", "additionalContext"); !strings.Contains(told, ".env") {
+		t.Errorf("after rm .env: %q", got)
+	}
+	other := someRepository(t)
+	busy := func() bool { // is a command still at work there
+		states, _ := filepath.Glob(filepath.Join(p.data, "copies/*", filepath.Base(other)+"-*", "state.json"))
+		if len(states) != 1 {
+			t.Fatal(states)
+		}
+		state, err := os.ReadFile(states[0])
+		return err == nil && strings.Contains(string(state), `"busy":[`)
+	}
+	for _, c := range []struct {
+		came  string
+		stays bool
+	}{{"ok", false}, {"Command is taking longer than expected and has been moved to background.\n\nBackground shell ID: 001\n", true}} {
+		before, after := event("PreToolUse", "bash", map[string]any{"command": "sleep 90; make"}), event("PostToolUse", "bash", map[string]any{"command": "sleep 90; make"})
+		before["cwd"], after["cwd"], after["tool_response"] = other, other, c.came
+		p.in("--hook", before, crush)
+		p.in("--hook", after, crush)
+		if busy() != c.stays {
+			t.Errorf("after %q it is still at work: %v", c.came, !c.stays)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, "plan.md"), []byte("first this\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.in("--hook", event("PostToolUse", "write", map[string]any{"file_path": "plan.md"}), crush)
+	if copies, _ := filepath.Glob(filepath.Join(p.data, "copies/*", filepath.Base(repo)+"-*", "files", "plan.md")); len(copies) != 1 {
+		t.Errorf("copies of a file it wrote: %q", copies)
+	}
+}
+
 // The extensions for these put the stand-ins on the PATH of every shell, so a script needs no line.
 func TestOnPath(t *testing.T) {
 	p, repo := install(t), someRepository(t)
 	scripts(t, repo)
-	for _, agent := range []string{"omp", "opencode", "pi"} {
+	for _, agent := range []string{"omp", "opencode", "pi", "crush"} {
 		event := func(command string) map[string]any {
 			return map[string]any{"hook_event_name": "PreToolUse", "session_id": "s-1", "cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": command}, "harness": agent}
 		}
