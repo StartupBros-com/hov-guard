@@ -386,7 +386,7 @@ When there is more to say than fits in 8,000 characters, the agent gets one shor
 | Time | 1 s to list a checkout. When that is not enough, no new files are looked for there for 15 s, then for twice as long each time, up to ten minutes, until a listing is in time again; files that have a copy go on being compared. 2 s to copy in one checkout, 4 s for all of them before one command |
 | What an agent was told of | 5 GB on the machine; over that, the largest go first |
 | All other copies | 2 GB on the machine. First go those of a checkout nobody has looked at for an hour and where every file is still there, then losses nobody was told of; at a checkout where a command is running nothing goes |
-| Disk | nothing is copied while it has less than 1 GB free |
+| Disk | while it has less than 1 GB free, only files under 100 KB that are also under a thousandth of what is free |
 | How long | two weeks |
 
 Once an hour, or sooner when there are too many, `hov-guard --tidy` removes what is past its time or over the limit. A command starts it and does not wait for it: with 32,000 copies on a busy disk it takes about eight seconds.

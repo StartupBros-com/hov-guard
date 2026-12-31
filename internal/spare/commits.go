@@ -354,7 +354,7 @@ func repack(top, dir string) {
 func packed(top, dir, last string) (ok bool) {
 	git := filepath.Join(top, ".git")
 	at, same := tips(top), func() bool { return last == "" || marked(git) == filepath.Base(last) }
-	if at == "" || !same() || room(filepath.Dir(dir), 0) != nil {
+	if at == "" || !same() || tight(filepath.Dir(dir)) {
 		return false
 	}
 	why := at

@@ -57,7 +57,7 @@ const (
 var (
 	ceiling   = int64(2 << 30) // all copies on this machine but those an agent was told of
 	promised  = int64(5 << 30) // the ones it was told of; the largest go first
-	spareDisk = int64(1 << 30) // what a copy must leave free on the disk
+	spareDisk = int64(1 << 30) // what a copy must leave free on the disk, unless it is small
 	listing   = time.Second
 	working   = 2 * time.Second
 	waiting   = 2 * time.Second        // for another session in the same checkout
@@ -303,7 +303,7 @@ func After(ev Event) string {
 		if c.names == nil { // what this one wrote can be gone before the next one starts
 			c.copy(store, ev.Session)
 		}
-		if room(store, 0) != nil {
+		if tight(store) {
 			for _, one := range short(store) {
 				said = append(said, message{Text: one})
 			}
@@ -2708,14 +2708,23 @@ func unusable(why error) string {
 	return fmt.Sprintf("hov-guard: files that Git does not hold are not copied before a command: %v. Tell the person you work for: with that folder moved away there will be copies again.", why)
 }
 
-// short says, once an hour, that the disk is too full for copies.
+// short says, once an hour, that the disk is too full for copies of more than small files.
 func short(store string) []string {
 	mark := filepath.Join(store, ".full")
 	if info, err := os.Stat(mark); err != nil || time.Since(info.ModTime()) < time.Hour || os.Chtimes(mark, time.Now(), time.Now()) != nil {
 		return nil
 	}
 	keep.Record(map[string]any{"via": "copies", "reason": "disk full", "path": store})
-	return []string{fmt.Sprintf("hov-guard: less than %d MB is free on the disk with %s, so files that Git does not hold are not copied before a command until there is more. Copies made before are still there.", spareDisk>>20, store)}
+	free, _ := unused(store)
+	what := "none of the files that Git does not hold is copied before a command"
+	if most := tiny(free); most > 0 {
+		size := fmt.Sprintf("%d KB", most>>10)
+		if most < 1<<10 {
+			size = fmt.Sprintf("%d bytes", most)
+		}
+		what = "of the files that Git does not hold only those up to " + size + " are copied before a command"
+	}
+	return []string{fmt.Sprintf("hov-guard: less than %d MB is free on the disk with %s, so %s until there is more. Copies made before are still there.", spareDisk>>20, store, what)}
 }
 
 // Folders and files a build, an install or a system makes again. Also in package git, as
@@ -2922,17 +2931,29 @@ func copyFile(from, to string, mode fs.FileMode, size int64, until time.Time) er
 	return err
 }
 
-// room reports whether the disk has space for so many bytes more.
+// room reports whether the disk has space for so many bytes more. A small file is copied on a
+// nearly full one too: it takes next to nothing, and that is when agents delete to make room.
 func room(store string, size int64) error {
-	free, err := left(store)
+	free, err := unused(store)
 	if err != nil {
 		return err
 	}
-	if free-size < spareDisk {
+	if free-size < spareDisk && size > tiny(free) {
 		return syscall.ENOSPC
 	}
 	return nil
 }
+
+// tight reports whether the disk is too full for more than small files.
+func tight(store string) bool {
+	free, err := unused(store)
+	return err != nil || free < spareDisk
+}
+
+// tiny is the largest file that is copied when no more than this is free.
+func tiny(free int64) int64 { return min(small, free/1000) }
+
+var unused = left // a test has a full disk without filling one
 
 // grown adds to the count of bytes copied since the last sweep.
 func grown(store string, added int64) {

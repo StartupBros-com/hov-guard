@@ -619,22 +619,40 @@ func TestDatabaseClosed(t *testing.T) {
 }
 
 func TestDiskNearlyFull(t *testing.T) {
-	top := shop(t)
-	around(t, "s", top, "touch start")
-	old := spareDisk
-	spareDisk = 1 << 62
-	t.Cleanup(func() { spareDisk = old })
-	put(t, top, "late.txt", "written when the disk was full\n")
-	if said := around(t, "s", top, "touch x"); !strings.Contains(said, "are not copied") {
-		t.Fatalf("said %q", said)
-	}
-	if said := around(t, "s", top, "rm late.txt"); said != "" { // told once an hour, and nothing was kept
-		t.Fatal(said)
-	}
-	said := around(t, "s", top, "rm .env")
-	restore(t, said)
-	if got := text(t, filepath.Join(top, ".env")); got != "TOKEN=first\n" {
-		t.Fatal(got)
+	t.Cleanup(func() { unused = left })
+	for _, disk := range []struct {
+		free      int64
+		says      string
+		env, note bool // is it copied?
+	}{
+		{300 << 20, "only those up to 100 KB are copied", true, true},
+		{20 << 20, "only those up to 20 KB are copied", true, false},
+		{500_000, "only those up to 500 bytes are copied", true, false},
+		{0, "none of the files that Git does not hold is copied", false, false},
+	} {
+		unused = left
+		top := shop(t)
+		put(t, top, "late.db", "a row\n")
+		around(t, "s", top, "touch start")
+		unused = func(string) (int64, error) { return disk.free, nil }
+		put(t, top, ".env", "TOKEN=second\n")
+		put(t, top, "notes.txt", strings.Repeat("a line\n", 32<<10/7))
+		put(t, top, "late.db", strings.Repeat("a row\n", small/5))
+		if said := around(t, "s", top, "touch x"); !strings.Contains(said, disk.says) {
+			t.Fatalf("%d free: said %q", disk.free, said)
+		}
+		for name, kept := range map[string]bool{".env": disk.env, "notes.txt": disk.note, "late.db": false} {
+			was := text(t, filepath.Join(top, name))
+			said := around(t, "s", top, "rm "+name)
+			if strings.Contains(said, "MB is free") {
+				t.Errorf("%d free: told again within the hour: %q", disk.free, said)
+			}
+			restore(t, said)
+			is, _ := os.ReadFile(filepath.Join(top, name))
+			if (string(is) == was) != kept {
+				t.Errorf("%d free: %s came back: %v, said %q", disk.free, name, !kept, said)
+			}
+		}
 	}
 }
 
