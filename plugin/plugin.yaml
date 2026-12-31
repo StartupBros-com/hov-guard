@@ -1,5 +1,5 @@
 name: hov-guard
-version: "0.1.32"
+version: "0.1.33"
 description: Refuses the few commands nothing can bring back, keeps copies of what a command throws away, and lets everything else through.
 author: House of Vibe
 license: MIT

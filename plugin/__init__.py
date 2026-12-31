@@ -16,13 +16,24 @@ log = logging.getLogger(__name__)
 notices = []  # what the agent is still to be told
 
 
+def shell():
+    """On Windows, the Bash that Hermes brings and runs commands with. Elsewhere the system has one."""
+    if os.name == "nt":
+        try:
+            import pm.shell
+            return str(pm.shell.bash() or "sh")
+        except ImportError:
+            pass
+    return "sh"
+
+
 def ask(mode, event, limit=LIMIT):
     """The answer of the check, and what went wrong with it."""
     share = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
     env = {**os.environ, "CLAUDE_PLUGIN_DATA": str(Path(share) / "hov-guard"), "HOV_GUARD_AGENT": "hermes"}
     env.pop("PLUGIN_DATA", None)
     try:
-        done = subprocess.run(["sh", str(SCRIPT), mode], input=json.dumps({**event, "harness": "hermes"}),
+        done = subprocess.run([shell(), str(SCRIPT), mode], input=json.dumps({**event, "harness": "hermes"}),
                               capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=limit)
         if done.returncode:
             return {}, done.stderr.strip() or f"its check ended with status {done.returncode}"

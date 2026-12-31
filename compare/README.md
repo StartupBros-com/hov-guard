@@ -293,7 +293,7 @@ The script prints every one. The kinds that matter most:
 - Single things at a provider: `vercel env rm`, `vastai destroy instance`, one user, one mail contact, one object in a bucket.
 - A home folder deleted as a whole by a program that hov-guard does not see, such as a Python script it runs from a file. hov-guard itself goes with it, so nobody is told. The copies of the current project's files stay in `/var/tmp`, with a `restore` script beside them that puts them back. Everything else in the home folder is gone.
 - In Codex, Copilot CLI, Gemini CLI, Grok and Antigravity CLI, a delete by a program that hides the name of what it calls, such as a compiled one. There hov-guard checks what a script calls only when it can see beforehand that the script names `rm`, `git` or a cloud tool, or can't read the script at all.
-- Agents it has no plugin for: Cursor, VS Code Copilot Chat, Hermes Agent and more. On Windows we have tried it in Claude Code only. DCG covers those.
+- Agents it has no plugin for: Cursor, VS Code Copilot Chat and more. On Windows we have tried it in Claude Code only. DCG covers those.
 - What a downloaded script does itself (`curl … | sh`). hov-guard sees only the `rm`, `git` and cloud tools it calls.
 
 DCG with packs refuses some of these when the agent types them, though not in a script, and stops more ordinary commands too. Running both adds 10 catches out of 87 in everyday work and brings the stopped ordinary commands from 0 to 27.

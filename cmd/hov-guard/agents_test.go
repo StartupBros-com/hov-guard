@@ -541,6 +541,38 @@ func TestOnPath(t *testing.T) {
 	}
 }
 
+// A shell of Hermes Agent hands its PATH on to the next command, so the line may come any number
+// of times and the folder stays there once.
+func TestHermes(t *testing.T) {
+	p, repo := install(t), someRepository(t)
+	scripts(t, repo)
+	event := func(name, command string) map[string]any {
+		return map[string]any{"hook_event_name": name, "session_id": "s-1", "cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": command}, "harness": hermes}
+	}
+	if got := p.in("--hook", event("PreToolUse", "ls")); got != "" {
+		t.Errorf("an ordinary command: %q", got)
+	}
+	const typed = "sh clean.sh x"
+	ran := said(t, p.in("--hook", event("PreToolUse", typed)), "hookSpecificOutput", "updatedInput", "command")
+	p.reaches(ran, typed)
+	line := strings.TrimSuffix(ran, typed)
+	if line == ran || !strings.HasPrefix(line, ". '") {
+		t.Fatalf("runs %q", ran)
+	}
+	out, err := exec.Command("sh", "-c", line+line+line+`printf %s "$PATH"`).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(out), "/sessions/"); n != 1 {
+		t.Errorf("the folder is on PATH %d times: %s", n, out)
+	}
+	raw, _ := json.Marshal(event("PostToolUse", ran))
+	t.Setenv("CLAUDE_PLUGIN_DATA", p.data)
+	if got, err := readEvent(strings.NewReader(string(raw))); err != nil || got.Input.Command != typed {
+		t.Errorf("read as %q, %v", got.Input.Command, err)
+	}
+}
+
 // These agents say afterwards what ran, which can have a line more than what was typed.
 func TestAfterTheLine(t *testing.T) {
 	p, repo := install(t), someRepository(t)
