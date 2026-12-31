@@ -1327,7 +1327,7 @@ func (c *checkout) keep(ev Event, lost []loss) {
 
 // The stand-in for git names the folder it kept the files in. A quote in that name is written in
 // a way that is not read here, so such a folder is taken for no folder at all.
-var standIn = regexp.MustCompile(`hov-guard: git [a-z-]+ took uncommitted work in [^\n]*?\. It is kept for two weeks\. To get it back: sh '((?:[^'\n]|'\\+'')*)/restore'`)
+var standIn = regexp.MustCompile(`hov-guard: git [a-z-]+ (?:took uncommitted work in|rewrote the history of|emptied the reflog of) [^\n]*?\. To get it back: sh '((?:[^'\n]|'\\+'')*)/restore'`)
 
 // keptByGit reports the lost files of which the stand-in for git has kept the very same while
 // the command ran, and has told the agent. Where that is in doubt it is told again: when the

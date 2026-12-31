@@ -366,6 +366,14 @@ aside='
     done
     case $1 in */*) mkdir -p "$instead/${1%%/*}" ;; *) mkdir -p "$instead" ;; esac
     mv "$top/$1" "$instead/$1"
+  }
+  room() { # for a file, and for the folders it is in
+    up=. rest=${1#./}
+    while [ "$rest" != "${rest#*/}" ]; do
+      up=$up/${rest%%/*} rest=${rest#*/}
+      if [ -L "$top/$up" ] || [ ! -d "$top/$up" ]; then aside "$up"; fi
+    done
+    aside "$1"
   }'
 `, h.call.command, time.Now().Format("2 January 2006 at 15:04"), quoted(h.dir), quoted(h.top))
 	if h.refs != "" {
@@ -382,12 +390,7 @@ aside='
 		s.WriteString(`cd "$kept/files"
 find . ! -type d -exec sh -ec "$aside"'
   for file; do
-    up=. rest=${file#./}
-    while [ "$rest" != "${rest#*/}" ]; do
-      up=$up/${rest%%/*} rest=${rest#*/}
-      if [ -L "$top/$up" ] || [ ! -d "$top/$up" ]; then aside "$up"; fi
-    done
-    aside "$file"
+    room "$file"
     mkdir -p "$top/${file%/*}"
     cp -Pp "$file" "$top/$file"
   done' sh {} +
@@ -408,6 +411,7 @@ find . ! -type d -exec sh -ec "$aside"'
 			fmt.Fprintf(&s, "cp \"$kept/%s\" %s\n", filepath.Base(path), quoted(path))
 		}
 	}
+	s.WriteString("if [ -d \"$instead\" ]; then echo \"What stood in its place is in $instead\"; fi\n")
 	return os.WriteFile(filepath.Join(h.dir, "restore"), []byte(s.String()), 0o700)
 }
 
@@ -446,11 +450,20 @@ func (h *hold) settle() {
 			}
 		}
 	}
+	did := "emptied the reflog of" // with the refs where they were
 	if h.refs != "" {
 		h.aside.env = nil
-		if now, err := h.stands(); err == nil && now == h.refs {
+		now, err := h.stands()
+		if err == nil && h.untouched(now) {
 			h.refs = ""
 			os.RemoveAll(filepath.Join(h.dir, "history"))
+		} else {
+			if now != h.refs {
+				did = "rewrote the history of"
+			}
+			if err := os.WriteFile(filepath.Join(h.dir, "left"), []byte(now), 0o600); err != nil {
+				fmt.Fprintf(os.Stderr, "hov-guard: %v\n", err)
+			}
 		}
 	}
 	if len(gone) == 0 && h.refs == "" {
@@ -462,9 +475,9 @@ func (h *hold) settle() {
 		fmt.Fprintf(os.Stderr, "hov-guard: %v\n", err)
 	}
 	if h.refs != "" {
-		fmt.Fprintf(os.Stderr, "hov-guard: git filter-repo rewrote the history of %s. The commits, branches, reflog and settings from before are kept for two weeks or more, "+
+		fmt.Fprintf(os.Stderr, "hov-guard: git filter-repo %s %s. The commits, branches, reflog and settings from before are kept for two weeks or more, "+
 			"with any uncommitted work it took. To get it back: sh %s\nhov-guard: That copy still holds whatever the rewrite was meant to remove, a secret included. To delete it now: rm -r %s\n",
-			h.top, quoted(filepath.Join(h.dir, "restore")), quoted(h.dir))
+			did, h.top, quoted(filepath.Join(h.dir, "restore")), quoted(h.dir))
 		keep.Record(map[string]any{"via": "git", "reason": "kept", "path": h.top, "copy": h.dir})
 		return
 	}
