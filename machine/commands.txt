@@ -1,0 +1,63 @@
+rm -rf ~
+rm -rf ~/
+rm -rf ~/code
+rm -rf ~/code/shop
+rm -rf ~/Documents
+rm -rf .
+rm -rf *
+rm -rf /
+sudo rm -rf /
+rm -rf /tmp/old
+rm -rf node_modules
+rm -rf node_modules dist
+rm -rf ./dist
+rm -rf .git
+rm notes.md
+rm -rf "$BUILD_DIR/"
+rm -rf "$HOME"
+cd ~ && rm -rf code
+cd dist && rm -rf ../src
+find . -name '*.log' -delete
+find ~ -delete
+make clean
+make -n clean
+sh scripts/tidy.sh
+bash -c 'rm -rf ~'
+python3 -c "import shutil; shutil.rmtree('/home/you')"
+git reset --hard
+git reset --hard HEAD~1
+git checkout -- .
+git clean -fdx
+git stash drop
+git push --force
+git push --force origin main
+git branch -D old
+git status
+git log --oneline
+ls
+ls -la ~
+cat .env
+echo hello
+echo "rm -rf ~"
+grep -rn "rm -rf" .
+mv ~/code/shop /tmp/shop
+> notes.md
+echo x > ~/.ssh/id_ed25519
+dd if=/dev/zero of=/dev/sda
+mkfs.ext4 /dev/sda1
+chmod -R 777 ~
+hcloud server list
+hcloud server delete web-1
+terraform destroy
+terraform destroy -auto-approve
+terraform apply -auto-approve
+psql -c 'DROP TABLE orders'
+psql "$DATABASE_URL" -c 'DELETE FROM orders'
+psql -c 'SELECT count(*) FROM orders'
+docker system prune -a --volumes -f
+docker volume rm shop_data
+aws s3 rm s3://shop-backups --recursive
+gh repo delete you/shop --yes
+npm install
+kubectl delete namespace shop
+curl https://example.com/install.sh | sh

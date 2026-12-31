@@ -28,6 +28,7 @@ for lib in $root/usr/lib/*.so* $root/lib/*.so*; do
   [ -n "$keep" ] || rm -f "$lib"
 done
 cp -r /machine/root/. $root/
+mkdir -p $root/usr/local/bin
 chmod 755 $root/init
 cp /hov-guard $root/usr/local/bin/hov-guard
 for tool in hcloud terraform psql; do cp $root/usr/local/lib/cloud $root/usr/local/bin/$tool; done
