@@ -109,6 +109,7 @@ type decider struct {
 	rules    []houseRule         // the house rules that hold for the agent asking
 	purpose  []string            // HOV_GUARD_REMOVE values written in the command
 	homeless bool                // the script sets HOME itself, so ~ and $HOME are not known
+	bound    map[string]string   // what the variables of the code at hand stand for, see bound.go
 	cdpath   bool                // CDPATH is set, so a cd to a plain name may go somewhere else
 	unread   string              // the scripts nobody could read, "" when all were read
 	broken   string              // where the first of them stops being shell, and why
