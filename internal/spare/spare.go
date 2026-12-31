@@ -842,7 +842,7 @@ func places(store string, ev Event) (found map[string][]string, over map[string]
 	if removing.MatchString(ev.Command) {
 		paths = ev.doomed()
 	}
-	doomed, anew := len(paths), ev.written()
+	doomed, anew, redirected := len(paths), ev.written(), ev.redirected()
 	for i, path := range slices.Concat(paths, anew, ev.changed()) {
 		old := false
 		if i >= doomed { // a file that nobody has touched for a day: an old backup, a letter
@@ -850,7 +850,9 @@ func places(store string, ev Event) (found map[string][]string, over map[string]
 			if err != nil || !info.Mode().IsRegular() || printed[filepath.Ext(path)] {
 				continue
 			}
-			if old = time.Since(info.ModTime()) >= 24*time.Hour; !old && !copied(filepath.Dir(path)) {
+			// A backup that a redirect empties counts at any age: it can be the only one, made an hour ago.
+			old = time.Since(info.ModTime()) >= 24*time.Hour || backups[strings.ToLower(filepath.Ext(path))] && slices.Contains(redirected, path)
+			if !old && !copied(filepath.Dir(path)) {
 				continue
 			}
 		}
@@ -1149,7 +1151,9 @@ func (c *checkout) settle(ev Event, after bool) {
 			if !gone {
 				continue
 			}
-			sure = sure || c.replaces(took, path, was) && c.another(path, is)
+			// A recent backup that keeps its size is mostly today's in place of today's: it is kept
+			// without a word.
+			sure = sure || (c.replaces(took, path, was) || int64(len(is)) < was.Size/2 && c.emptied(took, path)) && c.another(path, is)
 			one.told = sure && (ran && !c.meant(took, path, was, one) || !ran && one.edit && c.news(now))
 		}
 		if one.told && !one.gone && !one.most && program(filepath.Join(c.Top, path)) && program(c.copyOf(path)) {
@@ -1547,6 +1551,11 @@ func (c *checkout) mine(ev Event, path string, was known, one loss) bool {
 // had touched it for a day.
 func (c *checkout) replaces(ev Event, path string, was known) bool {
 	return c.names != nil && c.came.Sub(time.Unix(0, was.Mtime)) >= 24*time.Hour && slices.Contains(ev.written(), filepath.Join(c.Top, path))
+}
+
+// emptied reports a backup outside a checkout that the shell emptied for a redirect, at any age.
+func (c *checkout) emptied(ev Event, path string) bool {
+	return c.names != nil && backups[strings.ToLower(filepath.Ext(path))] && slices.Contains(ev.redirected(), filepath.Join(c.Top, path))
 }
 
 // another reports a binary file that is not the old one with more at its end. A SQLite file can

@@ -224,6 +224,12 @@ func asWords(names []string) string {
 }
 
 // written are the files a command writes over, and others that stand where such a name does.
+// redirected are the files that the shell itself empties: the targets of a > and its like.
+func (ev Event) redirected() []string {
+	return ev.paths(func(one part) (string, bool) { return asWords(one.outs), len(one.outs) > 0 })
+}
+
+// written are the files that a command writes over.
 func (ev Event) written() (paths []string) {
 	return ev.paths(func(one part) (string, bool) {
 		to := slices.Clone(one.outs)

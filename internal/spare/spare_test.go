@@ -3086,7 +3086,7 @@ func TestAnOldFileWrittenOver(t *testing.T) {
 		"sed -i 's/third/last/' DIR/backup.sql":                                       false,
 		"cat DIR/backup.sql >DIR/copy.sql":                                            false,
 		"echo new >DIR/run.log":                                                       false,
-		"echo new >DIR/today.sql":                                                     false,
+		"echo new >DIR/today.sql":                                                     true, // a backup counts at any age
 		"cp DIR/backup.sql DIR/backup.sql.1; echo new >DIR/backup.sql":                false,
 		"mv DIR/backup.sql DIR/old.sql; echo new >DIR/backup.sql":                     false,
 		"echo new &>DIR/backup.sql":                                                   true,
@@ -3617,5 +3617,50 @@ func TestWrittenBeforeTheFirstListing(t *testing.T) {
 				t.Fatalf("said %q", said)
 			}
 		})
+	}
+}
+
+// A dump made an hour ago can be the only one, and a redirect empties it before the program
+// that was to fill it has run.
+func TestARecentBackupRedirectedOnto(t *testing.T) {
+	text1 := "all the orders\nand the second line\n"
+	had := "\x1f\x8b\x00" + strings.Repeat("what was in the orders\x00", 100)
+	for command, told := range map[string]bool{
+		"echo new >DIR/monday.sql":                 true,
+		"false | gzip >DIR/week.sql.gz":          true,
+		"cat DIR/today >DIR/week.sql.gz":         false, // as large as before: kept, not told
+		"echo new >DIR/notes.txt":                  false, // no backup
+		"echo more >>DIR/monday.sql":               false,
+		"echo new | tee DIR/monday.sql >/dev/null": false, // only a redirect counts
+	} {
+		top := shop(t)
+		dir := filepath.Join(filepath.Dir(top), "backups")
+		put(t, dir, "monday.sql", text1)
+		put(t, dir, "week.sql.gz", had)
+		put(t, dir, "notes.txt", "notes of their own\nand more\n") // the same text elsewhere would be a way back
+		put(t, dir, "today", "\x1f\x8b\x00"+strings.Repeat("and what is in there now\x00", 100))
+		for _, name := range []string{"monday.sql", "week.sql.gz", "notes.txt"} {
+			if when := time.Now().Add(-time.Hour); os.Chtimes(filepath.Join(dir, name), when, when) != nil {
+				t.Fatal(name)
+			}
+		}
+		time.Sleep(1100 * time.Millisecond) // a session's start is noted to the second
+		said := around(t, "s", top, strings.ReplaceAll(command, "DIR", dir))
+		if (said != "") != told {
+			t.Errorf("%s: said %q", command, said)
+		} else if told {
+			restore(t, said)
+			if text(t, filepath.Join(dir, "monday.sql")) != text1 || text(t, filepath.Join(dir, "week.sql.gz")) != had {
+				t.Errorf("%s: it did not come back", command)
+			}
+		}
+		if strings.HasPrefix(command, "cat ") {
+			store, _ := open()
+			kept, _ := filepath.Glob(store + "/backups*/files/week.sql.gz")
+			taken, _ := filepath.Glob(store + "/backups*/taken/*/files/week.sql.gz")
+			if found := append(kept, taken...); len(found) == 0 || text(t, found[0]) != had {
+				t.Errorf("%s: no copy is kept (%v)", command, found)
+			}
+		}
 	}
 }
