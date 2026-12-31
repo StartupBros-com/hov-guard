@@ -16,6 +16,13 @@ import (
 type shellInputData struct {
 	redirs []*syntax.Redirect
 	pipe   *syntax.Stmt
+	loose  bool // give what holds a variable too, see withUnread
+}
+
+// sql is the input of a database client.
+func (in shellInputData) sql() string {
+	in.loose = true
+	return in.text()
 }
 
 var (
@@ -41,8 +48,14 @@ func (in shellInputData) text() string {
 	}
 	if doc != nil {
 		if doc.Op == syntax.WordHdoc {
-			text, _ := literal(doc.Word.Parts, false)
+			text, ok := literal(doc.Word.Parts, false)
+			if !ok && in.loose {
+				return withUnread(doc.Word.Parts)
+			}
 			return text
+		}
+		if doc.Hdoc != nil && in.loose && doc.Word.Lit() != "" { // <<E, and not <<'E'
+			return withUnread(doc.Hdoc.Parts)
 		}
 		if doc.Hdoc != nil {
 			return doc.Hdoc.Lit()
@@ -59,8 +72,10 @@ func (in shellInputData) text() string {
 	words := make([]string, len(call.Args))
 	for i, arg := range call.Args {
 		s, fixed := literal(arg.Parts, false)
-		if !fixed {
+		if !fixed && (!in.loose || i == 0) {
 			return ""
+		} else if !fixed {
+			s = withUnread(arg.Parts)
 		}
 		words[i] = s
 	}
@@ -111,6 +126,31 @@ func harmlessStart(words []*syntax.Word, i int) string {
 	return ""
 }
 
+// changesSQL is what an argument has to hold to be read although a part of it is not known.
+var changesSQL = regexp.MustCompile(`(?i)\b(?:truncate|drop|delete|alter|update)\s`)
+
+// unread is the name that SQL gets where only the shell can say what stands there. No table or
+// column is called that.
+const unread = "HOV_GUARD_UNREAD"
+
+// withUnread gives a word with that in it: TRUNCATE orders_$day is TRUNCATE orders_HOV_GUARD_UNREAD.
+func withUnread(parts []syntax.WordPart) string {
+	var text strings.Builder
+	for _, part := range parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			text.WriteString(unescape(p.Value, "$`\"\\"))
+		case *syntax.SglQuoted:
+			text.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			text.WriteString(withUnread(p.Parts))
+		default:
+			text.WriteString(unread)
+		}
+	}
+	return text.String()
+}
+
 var (
 	// A dump that drops each table before it makes it again.
 	cleanDump = regexp.MustCompile(`\bpg_dump(?:all)?\b[^|;&]*\s(?:--clean\b|-[A-Za-z]*c)`)
@@ -123,7 +163,7 @@ const removesData = "The database client was given a DROP, TRUNCATE or unfiltere
 // Ask only the SQL consumer about this invocation. In particular, neither
 // an unknown input nor an unrelated Docker loss is grounds for refusal.
 // It gives how many of the last words are a command that runs inside a container.
-func (d *decider) database(run running, input shellInputData, sh *shell) (inside int) {
+func (d *decider) database(st *syntax.Stmt, run running, input shellInputData, sh *shell) (inside int) {
 	if run.piped { // xargs consumes the input itself and builds a new argv.
 		return 0
 	}
@@ -134,6 +174,10 @@ func (d *decider) database(run running, input shellInputData, sh *shell) (inside
 			args[i] = arg.text
 		} else if start := harmlessStart(run.raw, i); start != "" {
 			args[i] = start + "x"
+		} else if i < len(run.raw) {
+			if text := withUnread(run.raw[i].Parts); changesSQL.MatchString(text) {
+				args[i] = text
+			}
 		}
 	}
 	a := assessment{strictSQL: true, scratch: func(file string) bool {
@@ -147,9 +191,15 @@ func (d *decider) database(run running, input shellInputData, sh *shell) (inside
 	} else {
 		a.sql(run.name, args, input)
 	}
-	d.lost(a)
-	if a.far {
-		d.handedSQL(run, a, input, sh)
+	if !d.isSaved(st, run, sh) {
+		var way []string
+		if !a.leaves && (run.name == "psql" || slices.ContainsFunc(args, func(arg string) bool { return path.Base(arg) == "psql" })) {
+			way = d.saveFirst(st, sh)
+		}
+		d.lost(a, way)
+		if a.far {
+			d.handedSQL(run, a, input, sh, way)
+		}
 	}
 	if len(a.inside) > 0 {
 		d.served(run, a.inside, a.fed, d.remotely())
@@ -159,13 +209,13 @@ func (d *decider) database(run running, input shellInputData, sh *shell) (inside
 
 // handedSQL judges what a client on another machine's database is given in a file, and what the
 // command in front of the pipe writes for it. A migration is meant to change tables.
-func (d *decider) handedSQL(run running, a assessment, input shellInputData, sh *shell) {
+func (d *decider) handedSQL(run running, a assessment, input shellInputData, sh *shell, way []string) {
 	files := a.reads
 	if a.streams {
 		if input.pipe != nil {
 			from := sh.written(input.pipe)
 			if cleanDump.MatchString(from) || isSQLClient(strings.TrimSpace(first(from))) && writesSQL.MatchString(from) {
-				d.statement(sqlRemoval)
+				d.statement(sqlRemoval, way)
 				return
 			}
 		}
@@ -173,7 +223,10 @@ func (d *decider) handedSQL(run running, a assessment, input shellInputData, sh 
 	}
 	for _, file := range files {
 		for _, text := range d.sqlTexts(run.cwd, file) {
-			d.statement(sqlLoss(text, run.name, true))
+			if connects.MatchString(text) || dropsDatabase.MatchString(text) {
+				way = nil
+			}
+			d.statement(sqlLoss(text, run.name, true), way)
 		}
 	}
 }
@@ -217,19 +270,23 @@ func (d *decider) boxed(st *syntax.Stmt, c *syntax.CallExpr, run running, words 
 	d.program(st, c, run.args[at:], run.raw[at:], running{cwd: in.cwd, away: run.away, boxed: true, inside: true}, &in)
 }
 
-// lost refuses what the reading of a database client found.
-func (d *decider) lost(a assessment) {
+// lost refuses what the reading of a database client found. way is the way past it, if any.
+func (d *decider) lost(a assessment, way []string) {
 	if slices.Contains(a.Loss, "sql") {
-		d.statement(sqlRemoval)
+		d.statement(sqlRemoval, way)
 	} else if slices.Contains(a.Loss, ruleRows) {
-		d.statement(sqlEveryRow)
+		d.statement(sqlEveryRow, way)
 	}
 }
 
 // statement refuses SQL for what it does to the data that is there.
-func (d *decider) statement(does loss) {
+func (d *decider) statement(does loss, way []string) {
 	switch does {
 	case sqlRemoval:
+		if way != nil {
+			d.refuse(answer{Rule: "sql"}, append([]string{unwritten, "The database client was given a DROP, TRUNCATE or unfiltered DELETE."}, way...)...)
+			return
+		}
 		d.refuse(answer{Rule: "sql", Fixed: true}, unwritten, removesData, askFirst)
 	case sqlEveryRow:
 		d.refuse(answer{Rule: ruleRows}, unwritten,
@@ -318,7 +375,7 @@ func (a *assessment) sql(tool string, args []string, input shellInputData) {
 			}
 			if file, rest, ok := valueOption(args, "-f", "--file"); ok {
 				if file == "-" {
-					queries = append(queries, input.text())
+					queries = append(queries, input.sql())
 					input = shellInputData{} // The stream is consumed only once.
 				} else {
 					a.review("sql")
@@ -384,9 +441,10 @@ func (a *assessment) sql(tool string, args []string, input shellInputData) {
 		return
 	}
 	if stdin {
-		queries = append(queries, input.text())
+		queries = append(queries, input.sql())
 	}
 	a.streams = stdin
+	a.leaves = slices.ContainsFunc(queries, func(query string) bool { return connects.MatchString(query) || dropsDatabase.MatchString(query) })
 	a.far = tool != "sqlite3" && (far || filed && !named || a.sent != nil && a.sent(named))
 	// A throwaway SQLite main database is not durable. An ATTACH can
 	// still put persistent tables in reach of the same invocation.

@@ -24,6 +24,7 @@ type assessment struct {
 	far     bool     // it goes to a server on another machine, or nobody can say
 	reads   []string // the files of SQL it is told to run
 	streams bool     // it runs what it reads from standard input
+	leaves  bool     // its SQL goes to another database, or drops a whole one
 
 	inside []string       // what docker exec runs, when it is not a SQL client
 	fed    shellInputData // and what that reads
@@ -244,7 +245,7 @@ func (a *assessment) statement(st *syntax.Stmt, shell bool, body *report, pipe *
 			return
 		}
 		if len(call.Args) > 0 {
-			a.command(call.Args, shellInputData{st.Redirs, pipe})
+			a.command(call.Args, shellInputData{redirs: st.Redirs, pipe: pipe})
 		}
 	default:
 		a.review("control")

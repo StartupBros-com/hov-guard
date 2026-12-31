@@ -805,7 +805,7 @@ func (d *decider) carries(l line, input shellInputData) {
 		texts = append(texts, o.value)
 	}
 	for _, text := range texts {
-		d.statement(sqlLoss(text, "psql", true))
+		d.statement(sqlLoss(text, "psql", true), nil)
 	}
 }
 
@@ -979,7 +979,7 @@ func (d *decider) served(run running, args []string, input shellInputData, away 
 	case isSQLClient(tool):
 		a := assessment{strictSQL: true, sent: func(named bool) bool { return away || d.goesAway(run, named) }}
 		a.sql(tool, args[1:], input)
-		d.lost(a)
+		d.lost(a, nil)
 	case redisClients[tool]:
 		d.redis(args[1:], input, d.remotely())
 	case tool == "mongosh" || tool == "mongo":

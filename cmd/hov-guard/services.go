@@ -286,7 +286,7 @@ func (d *decider) handsSQL(l line) {
 	}
 	for _, text := range texts {
 		if strings.ContainsAny(text, " \n") {
-			d.statement(sqlLoss(text, "psql", true))
+			d.statement(sqlLoss(text, "psql", true), nil)
 		}
 	}
 }

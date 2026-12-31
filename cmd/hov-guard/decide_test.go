@@ -71,6 +71,10 @@ func checkEffect(t *testing.T, command, rule string) {
 			if a.Decision != "allow" || a.Rule != "" {
 				t.Errorf("%q: want allow, got %+v", command, a)
 			}
+		} else if savesFirst(a) { // it hands the command back, behind a copy
+			if a.Decision != "deny" || a.Fixed || a.Rule != rule || rule != "sql" {
+				t.Errorf("%q: want %s, got %+v", command, rule, a)
+			}
 		} else if a.Decision != "deny" || !a.Fixed || a.Rule != rule || a.Message == "" || a.Target != "" || strings.Contains(a.Message, "private_sample") {
 			t.Errorf("%q: want fixed %s without command details, got %+v", command, rule, a)
 		}
@@ -196,7 +200,7 @@ func (l lab) check(t *testing.T, cases []decideCase) {
 			t.Errorf("%s: %q gave %s %q, want %s %q\n%s", c.name, c.command, a.Decision, a.Rule, want, c.rule, a.Message)
 		case a.Target != l.fill(c.target):
 			t.Errorf("%s: %q is about %q, want %q", c.name, c.command, a.Target, l.fill(c.target))
-		case c.fixed == "fixed" && !a.Fixed, c.fixed == "override" && a.Fixed:
+		case c.fixed == "fixed" && !a.Fixed && !savesFirst(a), c.fixed == "override" && a.Fixed:
 			t.Errorf("%s: %q gave fixed=%v, want %s", c.name, c.command, a.Fixed, c.fixed)
 		case want == "deny" && !strings.HasPrefix(a.Message, "hov-guard refused this command before it ran."):
 			t.Errorf("%s: the refusal opens with %q", c.name, a.Message)

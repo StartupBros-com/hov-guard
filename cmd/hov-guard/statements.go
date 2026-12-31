@@ -6,9 +6,12 @@ import (
 	"strings"
 )
 
-// ownLine is a line for psql itself that changes neither the server nor what is read next. Every
-// dump has \restrict near its top since August 2025.
-var ownLine = regexp.MustCompile(`^\\(?:restrict|unrestrict|set|unset|echo|qecho|warn|timing|pset|x|t|a|encoding|if|elif|else|endif|d\w*)\b[^\\\n]*(?:\n|$)`)
+// ownLine is a line for psql itself, after which the SQL goes on. It may open another database or
+// run a file. Every dump has \restrict near its top since August 2025.
+var ownLine = regexp.MustCompile(`^\\(?:(?:restrict|unrestrict|set|unset|echo|qecho|warn|timing|pset|x|t|a|encoding|if|elif|else|endif|d\w*|c|connect|conninfo|i|ir|include|include_relative|o|out|cd|l|prompt|password)\b[^\\\n]*|![^\n]*)(?:\n|$)`)
+
+// sends is how psql's own commands end a statement in place of the semicolon.
+var sends = regexp.MustCompile(`^\\(?:g\w*|crosstabview|watch|;)[^\n;]*`)
 
 // copyLine copies rows between a table and a file of the client. It ends with its line, and
 // not at a semicolon. A query in it can do more than read, so that one is left alone.
@@ -18,6 +21,14 @@ var (
 	lastRow  = regexp.MustCompile(`\n\\\.\r?(?:\n|$)`)
 	blank    = regexp.MustCompile(`^\s*(?:--|$)`)
 	copyMore = regexp.MustCompile(`^(?:[^;'"-]|-[^;'"-]|'[^']*'|"[^"]*")*;`) // psql sends the server what follows
+)
+
+// A string between $$ and $$, or $body$ and $body$: what a function or a DO block runs.
+var (
+	dollars = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
+	builds  = regexp.MustCompile(`(?i)^\s*(?:drop\s+(?:table|schema)|truncate)\b`) // a statement that a block puts together
+	begun   = regexp.MustCompile(`^\s*(?:/\*[^*]*\*/\s*)?[(\pL]`)                  // the start of any statement
+	openEnd = regexp.MustCompile(`;\s*(?:%|$)`)                                    // and of the next one
 )
 
 // What a statement does to the data that is there.
@@ -34,17 +45,36 @@ const (
 // strings or bulk input. Non-matches remain review, not a read-only verdict.
 //
 // A temporary table holds nothing but what the same script put there.
-func sqlLoss(text, tool string, strict bool) (found loss) {
+func sqlLoss(text, tool string, strict bool) loss { return statementLoss(text, tool, strict, false) }
+
+// statementLoss does that. In a block, such as the body of a DO, a statement can also follow a
+// BEGIN, a THEN, an ELSE or a LOOP, and EXECUTE runs a string.
+func statementLoss(text, tool string, strict, block bool) (found loss) {
+	cases := 0     // CASE ... END in a value has a THEN and an ELSE too
+	ended := false // the statement ends here, without a semicolon
 	var made []string
 	mysql := tool == "mysql" || tool == "mariadb"
 	inDefinition := false
 	// What a transaction does is held back until it is clear whether it is undone.
 	open, before := false, sqlNoLoss
 	var stmt []string
+	// executes reports a removal in a string of an EXECUTE. Once its first one has begun another
+	// statement, the later ones are only parts of that; behind USING they are values, and behind
+	// = or <> something to compare with.
+	handed := false
+	executes := func(text string) bool {
+		if !block || handed || len(stmt) == 0 || stmt[0] != "EXECUTE" || slices.Contains([]string{"=", ">"}, stmt[len(stmt)-1]) {
+			return false
+		}
+		first := !slices.ContainsFunc(stmt[1:], func(word string) bool { return word != "(" && word != "FORMAT" && word != "CONCAT" })
+		handed = first && begun.MatchString(text) && !openEnd.MatchString(text)
+		return builds.MatchString(text)
+	}
 	for {
 		text = strings.TrimLeft(text, " \n\t\r\f")
 		switch {
-		case text == "" || text[0] == ';':
+		case ended || text == "" || text[0] == ';':
+			cases = 0
 			if len(stmt) > 0 {
 				if stmt[0] == "COPY" || stmt[0] == "DELIMITER" {
 					return found
@@ -61,6 +91,8 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 					if stmt[0] == "DROP" { // the next one of that name is another table
 						made = slices.DeleteFunc(made, func(name string) bool { return slices.Contains(stmt, name) })
 					}
+				} else if filterUnread(stmt) {
+					// nobody can say
 				} else if destructiveStatement(stmt, tool, strict) || strict && dropsColumn(stmt) {
 					// MySQL cannot take back a DROP or a TRUNCATE.
 					if !open || mysql && stmt[0] != "DELETE" {
@@ -83,7 +115,11 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 						}
 					}
 				}
-				stmt = stmt[:0]
+				stmt, handed = stmt[:0], false
+			}
+			if ended {
+				ended = false
+				continue
 			}
 			if text == "" {
 				return found
@@ -104,6 +140,7 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 		case strings.ContainsRune("'\"`", rune(text[0])):
 			quote := text[0]
 			text = text[1:]
+			whole := text
 			for {
 				end := strings.IndexByte(text, quote)
 				if end < 0 || strings.ContainsAny(text[:end], `\`) {
@@ -114,6 +151,9 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 					break
 				}
 				text = text[1:]
+			}
+			if quote == '\'' && executes(whole[:len(whole)-len(text)-1]) {
+				return sqlRemoval
 			}
 			if quote == '\'' || mysql && quote == '"' {
 				stmt = append(stmt, "?")
@@ -128,6 +168,8 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 			stmt, text = append(stmt, text[:n]), text[n:]
 		case strict && tool == "psql" && len(stmt) == 0 && ownLine.MatchString(text): // \set ON_ERROR_STOP on
 			_, text, _ = strings.Cut(text, "\n")
+		case strict && tool == "psql" && len(stmt) > 0 && sends.MatchString(text):
+			ended, text = true, text[len(sends.FindString(text)):]
 		case strict && tool == "psql" && len(stmt) == 0 && copyLine.MatchString(text):
 			line, rest, _ := strings.Cut(text, "\n")
 			if more := line[len(copyMore.FindString(line)):]; more != line && !blank.MatchString(more) {
@@ -140,18 +182,66 @@ func sqlLoss(text, tool string, strict bool) (found loss) {
 				}
 			}
 			text = rest
-		case text[0] == '$' || text[0] == '\\' || text[0] == '[' || text[0] == ':':
+		case strict && tool == "psql" && dollars.MatchString(text):
+			mark := dollars.FindString(text)
+			body, rest, ok := strings.Cut(text[len(mark):], mark)
+			if !ok {
+				return found
+			}
+			if executes(body) {
+				return sqlRemoval
+			}
+			if len(stmt) > 0 && stmt[0] == "DO" {
+				does := statementLoss(body, tool, strict, true)
+				if does == sqlRemoval && !open {
+					return does
+				}
+				found = max(found, does)
+			}
+			stmt, text = append(stmt, "?"), rest
+		case text[0] == '\\' || !block && (text[0] == '$' || text[0] == '[' || text[0] == ':'):
 			return found
 		case sqlLetter(text[0]):
 			i := 1
-			for i < len(text) && (sqlLetter(text[i]) || text[i] >= '0' && text[i] <= '9') {
+			for i < len(text) && (sqlLetter(text[i]) || text[i] >= '0' && text[i] <= '9' || text[i] == '$' && strict && tool == "psql") {
 				i++
 			}
-			stmt, text = append(stmt, strings.ToUpper(text[:i])), text[i:]
+			word, rest := strings.ToUpper(text[:i]), text[i:]
+			if block {
+				switch word {
+				case "CASE": // as the first word it is a statement, which has others inside
+					if len(stmt) > 0 && stmt[0] != "END" {
+						cases++
+					}
+				case "END":
+					cases = max(0, cases-1)
+				case "USING": // not the one of a JOIN in brackets
+					handed = handed || strings.Count(strings.Join(stmt, ""), "(") == strings.Count(strings.Join(stmt, ""), ")")
+				case "BEGIN", "THEN", "ELSE", "LOOP":
+					if cases == 0 && (len(stmt) == 0 || stmt[0] != "MERGE" && stmt[0] != "WITH") { // MERGE ... WHEN MATCHED THEN UPDATE
+						ended, text = true, rest
+						continue
+					}
+				}
+			}
+			stmt, text = append(stmt, word), rest
 		default:
 			stmt, text = append(stmt, text[:1]), text[1:]
 		}
 	}
+}
+
+// filterUnread reports a DELETE or an UPDATE that has its WHERE in a variable, as far as can be told.
+func filterUnread(s []string) bool {
+	if s[0] != "DELETE" && s[0] != "UPDATE" {
+		return false
+	}
+	for i := 2; i < len(s); i++ {
+		if s[i] == unread && !slices.Contains([]string{"FROM", "ONLY", ".", "=", ","}, s[i-1]) {
+			return true
+		}
+	}
+	return false
 }
 
 // temporary gives the name of the temporary table that a statement makes. One that lasts is
@@ -265,7 +355,7 @@ func destructiveStatement(s []string, tool string, strict bool) bool {
 			}
 			target = target[2:]
 		}
-		if s[1] == "DATABASE" && forTests(target[0]) {
+		if s[1] == "DATABASE" && forTests(strings.ReplaceAll(target[0], unread, "1")) {
 			return false
 		}
 		if len(target) == 5 && s[1] == "DATABASE" && strings.Join(target[1:], " ") == "WITH ( FORCE )" {

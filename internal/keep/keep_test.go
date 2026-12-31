@@ -585,3 +585,28 @@ func TestServiceData(t *testing.T) {
 		}
 	}
 }
+
+// `sudo rm -rf /etc/*` names the folders and files in it, and not /etc.
+func TestASystemFolderEmptied(t *testing.T) {
+	if host.Windows {
+		t.Skip("there is no /etc")
+	}
+	etc, err := filepath.EvalSymlinks("/etc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(etc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, etc+"/"+entry.Name())
+	}
+	if v := Here().Removal("/", names, ""); v.Reason != System || v.Path != etc || !v.All || !v.Fixed {
+		t.Errorf("everything in it: %+v", v)
+	}
+	if v := Here().Removal("/", names[:2], ""); v.Reason == System {
+		t.Errorf("two files of it: %+v", v)
+	}
+}

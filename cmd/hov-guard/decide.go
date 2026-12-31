@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"regexp"
 	"slices"
@@ -120,21 +121,22 @@ type decider struct {
 	jobs     []job               // judgements that search the disk, put off until the command is read
 	cleared  []keep.Verdict      // refusals an override in the command let through
 	refusal  atomic.Pointer[answer]
-	launched map[*syntax.Word]bool // the words judged as the program of a launcher
-	box      bool                  // the commands read now run in a container: none of its files are here
-	within   *container            // but for the ones it was given
-	cells    bool                  // Python and JavaScript code comes from cells of omp, which have a shell of their own
-	native   bool                  // the command was typed in PowerShell itself, with no shell in between
-	brings   bool                  // the stand-ins are on PATH only for a command that brings them
-	calls    atomic.Bool           // this one runs a script that names a program with one
-	saves    atomic.Bool           // and one that keeps settings for good, PATH maybe
-	unsure   atomic.Bool           // it deletes a folder that the text does not tell
-	missing  atomic.Bool           // a shell is given a script that cannot be read
-	blind    atomic.Bool           // code runs that is not written in the command, see unseen.go
-	wrote    map[string][]string   // the files the command has written out itself, and what may be in them
-	codeRead atomic.Int64          // how much code and SQL has been read from files
-	hears    chan heard            // takes in the scripts the command runs, nil when nobody asks for them
-	scripts  atomic.Int64          // how much of its scripts has been read
+	launched map[*syntax.Word]bool    // the words judged as the program of a launcher
+	box      bool                     // the commands read now run in a container: none of its files are here
+	within   *container               // but for the ones it was given
+	cells    bool                     // Python and JavaScript code comes from cells of omp, which have a shell of their own
+	native   bool                     // the command was typed in PowerShell itself, with no shell in between
+	brings   bool                     // the stand-ins are on PATH only for a command that brings them
+	calls    atomic.Bool              // this one runs a script that names a program with one
+	saves    atomic.Bool              // and one that keeps settings for good, PATH maybe
+	unsure   atomic.Bool              // it deletes a folder that the text does not tell
+	missing  atomic.Bool              // a shell is given a script that cannot be read
+	blind    atomic.Bool              // code runs that is not written in the command, see unseen.go
+	wrote    map[string][]string      // the files the command has written out itself, and what may be in them
+	codeRead atomic.Int64             // how much code and SQL has been read from files
+	hears    chan heard               // takes in the scripts the command runs, nil when nobody asks for them
+	scripts  atomic.Int64             // how much of its scripts has been read
+	saved    map[*syntax.Stmt]savedIn // the database that the script has saved when it comes to this part, see saved.go
 	// open is true until everything the stand-in will not check again has been judged.
 	open atomic.Bool
 }
@@ -445,6 +447,8 @@ func (d *decider) script(text string, sh *shell) {
 	}
 	d.settle(file)
 	d.noteDisks(file)
+	defer func(was map[*syntax.Stmt]savedIn) { d.saved = was }(d.saved)
+	d.saved = savedParts(file, sh)
 	d.stmts(file.Stmts, sh)
 }
 
@@ -1326,7 +1330,7 @@ func (d *decider) program(st *syntax.Stmt, c *syntax.CallExpr, words []word, arg
 		d.unlisted(run)
 	case isSQLClient(run.name) || dockerLike[run.name] != "":
 		input := d.input(st, sh)
-		inside := d.database(run, input, sh)
+		inside := d.database(st, run, input, sh)
 		d.migration(run, c.Assigns, input, sh.over)
 		if !isSQLClient(run.name) {
 			if inside > 0 && !served(run.args[len(run.args)-inside].text) {
@@ -2014,7 +2018,13 @@ func place(run running, operands []word, dots bool) (placed []string, unknown in
 			unknown++
 		case !ok:
 		case o.all:
-			placed = append(placed, matching(full, "*")...)
+			names := matching(full, "*")
+			if len(names) == 0 && keep.Whole(full) { // only root can look into /root
+				if _, err := os.ReadDir(full); errors.Is(err, fs.ErrPermission) {
+					names = []string{full}
+				}
+			}
+			placed = append(placed, names...)
 		default:
 			if !dots && dotted(o.text) {
 				continue

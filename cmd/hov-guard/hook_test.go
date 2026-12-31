@@ -270,6 +270,20 @@ func TestSessionStart(t *testing.T) {
 		t.Errorf("rm: %q %v", out, err)
 	}
 
+	// Claude Code's own rm comes first and hands on to what stands behind the last place its
+	// folder has on PATH. The session that started this one can have left such a place.
+	claude := p.data + "/.claude/rm-guard/0123abcd"
+	inherited := "PATH=" + claude + ":" + p.path + `; . "$0"; PATH=` + claude + `:$PATH; printf '%s\n' "$PATH"`
+	for _, name := range []string{"bash", "zsh", "sh"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		out, err := exec.Command(path, "-c", inherited, p.env).CombinedOutput()
+		if want := claude + ":" + p.data + "/sessions/s-1/bin:" + p.path + "\n"; err != nil || string(out) != want {
+			t.Errorf("%s: PATH is %q, want %q: %v", name, out, want, err)
+		}
+	}
 	if out, err := shell("git version"); err != nil || !strings.HasPrefix(out, "git version ") {
 		t.Errorf("git version: %q %v", out, err)
 	}

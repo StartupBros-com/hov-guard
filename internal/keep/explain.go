@@ -27,11 +27,12 @@ const Named = "HOV_GUARD_REMOVE"
 // thing on the same server; and a second run writes a file of its own.
 func AfterCopy(name, ending, copies, deletes string) string {
 	return "To delete it on purpose, save a copy first, in one line. Nothing is deleted when the copy fails:\n" +
-		copyTo(name, ending) + copies + ` > "$f" && test -s "$f" && ` + Named + "=" + name + " " + deletes + "\n" +
+		CopyTo(name, ending) + copies + ` > "$f" && test -s "$f" && ` + Named + "=" + name + " " + deletes + "\n" +
 		"Then tell the person you work for where the copy is."
 }
 
-func copyTo(name, ending string) string {
+// CopyTo begins such a line: a file of its own in the home folder, named in $f.
+func CopyTo(name, ending string) string {
 	return "f=~/" + name + "-$(date +%F-%H%M%S)." + ending + "; test ! -e \"$f\" && "
 }
 
@@ -40,7 +41,7 @@ func copyTo(name, ending string) string {
 // at KeepsForks, which it does not know.
 func AfterClone(repository string) string {
 	return "Delete a repository only when you were asked to. If you were, this line saves a copy first, and deletes nothing when the copy fails:\n" +
-		copyTo(path.Base(repository), "git") + "gh repo clone " + repository + ` "$f" -- --mirror && ` + Named + "=" + repository + " gh repo delete " + repository + " --yes " + KeepsForks + "\n" +
+		CopyTo(path.Base(repository), "git") + "gh repo clone " + repository + ` "$f" -- --mirror && ` + Named + "=" + repository + " gh repo delete " + repository + " --yes " + KeepsForks + "\n" +
 		"Then tell the person you work for where the copy is and what it lacks: it has the commits, branches and tags, but no issues, pull requests, releases, wiki or LFS files. " +
 		"GitHub can restore the repository for 90 days, unless a fork of it, or the one it was forked from, still exists."
 }
