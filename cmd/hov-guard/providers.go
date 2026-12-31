@@ -1064,6 +1064,30 @@ var (
 	mongoSibling = regexp.MustCompile("\\bgetSiblingDB\\(\\s*[\"'`]([^\"'`]+)[\"'`]")
 )
 
+var (
+	mongoScript   = regexp.MustCompile(`(?i)\.(?:js|mjs|cjs|mongodb|mongosh)$`)
+	mongoComments = regexp.MustCompile(`(?m)^\s*//.*$|/\*(?s:.*?)\*/`)
+)
+
+// mongoFiles is what the shell reads from a script file: given as --file, by its name, through
+// < or from cat.
+func (d *decider) mongoFiles(run running, files []string, input shellInputData) (code string) {
+	if run.away || run.boxed || d.away { // the file is not on this machine
+		return ""
+	}
+	if input.pipe != nil {
+		if from, ok := input.pipe.Cmd.(*syntax.CallExpr); !ok || len(from.Args) == 0 || from.Args[0].Lit() != "cat" {
+			input.pipe = nil
+		}
+	}
+	for _, file := range append(files, d.readFrom(input)...) {
+		for _, text := range d.fileTexts(run.cwd, file) {
+			code += "\n" + mongoComments.ReplaceAllString(text, "")
+		}
+	}
+	return code
+}
+
 const mongoValued = "--uri --eval --file -f --host --port --username -u --password -p --authenticationDatabase --authenticationMechanism --apiVersion --tlsCertificateKeyFile --tlsCertificateKeyFilePassword --tlsCAFile --tlsCRLFile --awsAccessKeyId --awsSecretAccessKey --awsSessionToken"
 
 // mongo refuses dropping a database or emptying a collection unless the command names
@@ -1089,11 +1113,24 @@ func (d *decider) mongo(run running, tool string, args []string, input shellInpu
 		return
 	}
 	code := input.text()
+	var files []string
 	for _, o := range l.options {
-		if o.name == "--eval" {
+		switch o.name {
+		case "--eval":
 			code += "\n" + o.value
+		case "--file", "-f":
+			files = append(files, o.value)
 		}
 	}
+	words := slices.DeleteFunc(slices.Clone(l.words), // the database; a script is no name of one
+		func(word string) bool {
+			script := mongoScript.MatchString(word) && !strings.Contains(word, "://")
+			if script {
+				files = append(files, word)
+			}
+			return script
+		})
+	code += d.mongoFiles(run, files, input)
 	does := ""
 	switch {
 	case mongoDrops.MatchString(code):
@@ -1104,8 +1141,8 @@ func (d *decider) mongo(run running, tool string, args []string, input shellInpu
 		return
 	}
 	name, here := "test", false // the one it opens when the command names none
-	if len(l.words) > 0 {
-		name = l.words[0]
+	if len(words) > 0 {
+		name = words[0]
 		if _, address, ok := strings.Cut(name, "://"); ok {
 			here = onThisMachine(name) && !d.remotely()
 			_, name, _ = strings.Cut(address, "/")
