@@ -55,6 +55,8 @@ func read(args []string) call {
 // second, and a copy missed can cost the work.
 func (c call) discards() (loses, ignored bool, tree string) {
 	switch c.command {
+	case "filter-repo":
+		return c.rewrites(), false, ""
 	case "reset":
 		o := options(c.rest, "")
 		return o.has("--hard") || o.has("--merge"), false, ""

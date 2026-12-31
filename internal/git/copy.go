@@ -45,6 +45,7 @@ type hold struct {
 	copied int64
 	absent []string // what is staged as deleted and is not there
 	staged string   // the entries of the index that are not in HEAD, for git update-index
+	refs   string   // where the refs were, when the history is kept as well (history.go)
 }
 
 type held struct {
@@ -89,7 +90,7 @@ func setAside(c call, at []string, top string, ignored bool) (h *hold, err error
 	expire(store)
 	h.dir = filepath.Join(store, fmt.Sprintf("%s-%d", time.Now().Format("20060102-150405"), os.Getpid()))
 	defer func() {
-		if err != nil || len(h.files) == 0 && h.staged == "" {
+		if err != nil || len(h.files) == 0 && h.staged == "" && h.refs == "" {
 			os.RemoveAll(h.dir)
 			os.Remove(store) // when it is empty
 			h = nil
@@ -99,6 +100,8 @@ func setAside(c call, at []string, top string, ignored bool) (h *hold, err error
 		return h, err
 	}
 	switch c.command {
+	case "filter-repo":
+		err = h.history()
 	case "clean":
 		return h, h.loose(at, ignored, options(c.rest, "e", "--exclude").operands)
 	case "worktree":
@@ -365,6 +368,9 @@ aside='
     mv "$top/$1" "$instead/$1"
   }'
 `, h.call.command, time.Now().Format("2 January 2006 at 15:04"), quoted(h.dir), quoted(h.top))
+	if h.refs != "" {
+		h.back(&s, git)
+	}
 	if h.linked && h.head != "" { // the worktree may be gone by then, by this call or a later one
 		fmt.Fprintf(&s, "if [ ! -e \"$top\" ]; then\n  git -C %s worktree add -f --detach \"$top\" %s\n", quoted(h.common), h.head)
 		if h.branch != "" {
@@ -440,13 +446,27 @@ func (h *hold) settle() {
 			}
 		}
 	}
-	if len(gone) == 0 {
+	if h.refs != "" {
+		h.aside.env = nil
+		if now, err := h.stands(); err == nil && now == h.refs {
+			h.refs = ""
+			os.RemoveAll(filepath.Join(h.dir, "history"))
+		}
+	}
+	if len(gone) == 0 && h.refs == "" {
 		os.RemoveAll(h.dir)
 		os.Remove(filepath.Dir(h.dir)) // when it is empty
 		return
 	}
 	if err := h.script(); err != nil {
 		fmt.Fprintf(os.Stderr, "hov-guard: %v\n", err)
+	}
+	if h.refs != "" {
+		fmt.Fprintf(os.Stderr, "hov-guard: git filter-repo rewrote the history of %s. The commits, branches, reflog and settings from before are kept for two weeks or more, "+
+			"with any uncommitted work it took. To get it back: sh %s\nhov-guard: That copy still holds whatever the rewrite was meant to remove, a secret included. To delete it now: rm -r %s\n",
+			h.top, quoted(filepath.Join(h.dir, "restore")), quoted(h.dir))
+		keep.Record(map[string]any{"via": "git", "reason": "kept", "path": h.top, "copy": h.dir})
+		return
 	}
 	fmt.Fprintf(os.Stderr, "hov-guard: git %s took uncommitted work in %s: %s. It is kept for two weeks. To get it back: sh %s\n",
 		h.call.command, h.top, sample(gone), quoted(filepath.Join(h.dir, "restore")))

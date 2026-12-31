@@ -118,6 +118,8 @@ It copies before:
 
 It does not see a change that makes Terraform replace the thing (another region or image): only a plan says so, and `terraform apply` of a saved plan is checked for that. Nor does it see an entry taken out of a `for_each` map, a folder deleted whole, `*.tf.json`, or another tool's files (CloudFormation, Argo CD). A thing that was only ever on the branch that is pushed counts too: a staging branch looks the same. When the files cannot be read, in ten seconds or without fetching them for a partial clone, the push goes ahead. A push without a change to Terraform costs one more question to git, about 20 ms.
 
+**A rewritten history can be put back.** `git filter-repo` writes every commit anew, empties the reflog and prunes. Before it runs, the stand-in links every object into the hold and copies the branches, the reflog and the settings, along with any uncommitted work, and it prints one line that puts all of it back, the remote included. The line stops when a file changed since the rewrite would be lost. The copy still holds whatever the rewrite was meant to remove: it stays two weeks or more, and the message says how to delete it at once. `--analyze` and `--dry-run` copy nothing.
+
 `git push --delete` goes ahead. The stand-in first fetches the branch's commits when this clone lacks them, and prints the command that brings it back. `git stash clear` goes ahead too, after the commits of the stashes are printed.
 
 **Where the files go.** The stand-in keeps the files itself, in `hov-guard/<time>-<pid>/` inside the repository's own Git folder, where no push sends them and the checkout does not show them. It copies what the call could take before git runs, waits for git, drops what git left alone and prints one line:
@@ -155,7 +157,7 @@ An alias is read as what it stands for, and `-C`, `--git-dir` and `--work-tree` 
 - An edit that another agent saves in the last moment before git runs. The copier looks again until nothing has moved, up to four times, and git starts right after. Edits timed to land in that gap were lost over 10 to 20 ms with 3 changed files, and up to 0.1 s with 1,000 on a loaded machine; without the second look it was 80 ms and 0.4 s.
 - A checkout in a temporary folder, which it does not copy. A bare repository with a work tree of its own (dotfiles are often kept that way), where `work-copies.py` makes the copy: it fails, says so, and git runs.
 - An ignored file or folder that another agent makes between the last check and `git clean`. The check runs again after the copy; what is left is 12 to 45 ms in a checkout of 4,100 files, and then the time git takes to delete.
-- Loose ends that go by another road: `git repack -a -d`, `gc --prune=1.minute.ago`, `git filter-repo`, or a plain `git gc` two weeks later.
+- Loose ends that go by another road: `git repack -a -d`, `gc --prune=1.minute.ago`, `git-filter-repo` typed with the dash (which Git's stand-in never sees as one command), a rewrite in a bare repository, or a plain `git gc` two weeks later.
 - The loss of the disk. The store is on this machine.
 
 **Tests.** `go test ./internal/git` from the repository root. Script files write changes in a throwaway checkout and discard them with the built program first on `PATH` and the real git behind it; each test then runs the command that was printed and compares the files. Each refused command runs twice: with the check on nothing may change, and with `HOV_GUARD_GIT=off` the same command must lose something.

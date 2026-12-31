@@ -130,6 +130,9 @@ func split(alias string) (words []string) {
 // nothing that goes wrong with this one may hold git back. Elsewhere it is the only one.
 func before(c call) (copied bool, held *hold) {
 	saver := copier()
+	if c.rewrites() { // work copies hold no history
+		saver = ""
+	}
 	unsaved := func(where string, err error) {
 		lost := unknown(err)
 		lost.reason, lost.path = "copy", where
