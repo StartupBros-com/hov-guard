@@ -3556,7 +3556,7 @@ func TestWhatGitWroteInAConflictIsNobodysWork(t *testing.T) {
 	for name, c := range map[string]struct{ first, then string }{
 		"changed by hand": {"git merge side || true", "sed -i 's/second side/a long evening of work/' app.ts"},
 		"added to":        {"git merge side || true", "printf 'a note that nobody else has\\nand a second\\nand a third\\n' >>app.ts"},
-		// Git made these markers too, but one side was never committed.
+		// Git made these markers too, but one side was never committed. A newer Git stashes it first.
 		"checkout -m": {"printf 'my own\\nuncommitted work\\nof three lines\\n' >app.ts && git checkout -m side || true", ""},
 		// The words of a conflict, and no conflict.
 		"only looks like one": {"printf '<<<<<<< a\\nmine\\nalone\\n=======\\nhere\\n>>>>>>> b\\n' >app.ts", ""},
@@ -3567,7 +3567,14 @@ func TestWhatGitWroteInAConflictIsNobodysWork(t *testing.T) {
 			if c.then != "" {
 				around(t, "other", top, c.then)
 			}
+			_, inGit := exec.Command("git", "-C", top, "rev-parse", "--verify", "--quiet", "refs/stash").Output()
 			said := around(t, "s", top, resolve)
+			if inGit == nil {
+				if said != "" {
+					t.Fatalf("Git has it in a stash, and it said %q", said)
+				}
+				return
+			}
 			if !strings.Contains(said, "somebody else") && !strings.Contains(said, "deleted or overwrote") {
 				t.Fatalf("said %q", said)
 			}
