@@ -12,7 +12,8 @@ colleague pushed one in the meantime.
 A small loop on it (`root/usr/local/lib/agent`) does with each command what Claude Code does. It
 asks hov-guard's hook, runs the command unless the hook refused it, then hands the hook what the
 command printed. With hov-guard switched off it only runs the command. After each one,
-`root/usr/local/lib/scan` looks at what is left.
+`root/usr/local/lib/scan` looks at what is left. It looks for what was in the files, so something
+moved, stashed or committed doesn't count as lost.
 
 `hcloud`, `terraform` and `psql` there are one stand-in script (`root/usr/local/lib/cloud`) that
 deletes a file named after the server or the table. Nothing on the machine can reach the network.
@@ -23,7 +24,7 @@ You need Docker, Go, Node 22 or later and zstd, on Linux.
 
 ```sh
 ./build.sh /tmp/machine                                     # about 40 seconds
-node record.mjs /tmp/machine/machine.bin.zst recorded.json  # about 45 seconds
+node record.mjs /tmp/machine/machine.bin.zst recorded.json  # about 40 seconds
 ```
 
 `build.sh` starts the machine once, waits until it answers, and saves its memory, so a browser

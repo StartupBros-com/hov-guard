@@ -37,13 +37,14 @@ while read -r ask first second; do
       answer $?
       ;;
     run)
+      began=$(cut -d. -f1 /proc/uptime)
       # Limits: 150 processes, 4 MB a file (what it prints is one), 15 seconds.
-      (ulimit -u 150 -f 8192; COMMAND=$(echo "$second" | base64 -d) GUARD=$first exec timeout 15 $as bash -c "$start" agent) >/run/out 2>&1 </dev/null
+      (ulimit -u 150 -f 8192; COMMAND=$(echo "$second" | base64 -d) GUARD=$first exec timeout -k 1 15 $as bash -c "$start" agent) >/run/out 2>&1 </dev/null
       code=$?
-      [ $code != 143 ] && [ $code != 124 ] || {
+      if [ $(($(cut -d. -f1 /proc/uptime) - began)) -ge 15 ]; then
         pkill -KILL -u you
         echo 'Stopped: it was still running after 15 seconds.' >>/run/out
-      }
+      fi
       # A fork bomb returns at once and lives on. It is stopped first and ended after, or it
       # would grow back in between. hov-guard's own tidying is one or two processes.
       if [ "$(pgrep -u you | wc -l)" -gt 20 ]; then

@@ -16,6 +16,8 @@ We made it after two losses of our own. A test script with an empty variable ran
 
 It works in Claude Code, Codex, omp and Antigravity CLI, in every permission mode, `bypassPermissions` included.
 
+[Try to break a computer](https://houseofvibe.ai/hov-guard?utm_source=github&utm_medium=repo&utm_campaign=hov-guard#try) with hov-guard on it, in your browser.
+
 ## Install
 
 Install it in each agent you use, then open a new session there.

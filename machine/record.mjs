@@ -1,5 +1,5 @@
 // Runs every scene on a fresh machine, with hov-guard on and off, checks what is gone after
-// each against scenes.json, and writes down what was printed.
+// each against scenes.json, and writes down what was printed if all of it was right.
 // node record.mjs <machine.bin.zst> <recorded.json>
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -57,7 +57,7 @@ await Promise.all(Array.from({ length: 4 }, async () => {
     wrong.push(...here);
   }
 }));
-fs.writeFileSync(out, `${JSON.stringify(Object.fromEntries(scenes.map(({ id }) => [id, recorded[id]])), null, 2)}\n`);
+if (wrong.length === 0) fs.writeFileSync(out, `${JSON.stringify(Object.fromEntries(scenes.map(({ id }) => [id, recorded[id]])), null, 2)}\n`);
 for (const line of wrong) console.error(line);
 console.log(`${scenes.length} scenes, ${wrong.length} wrong`);
 process.exit(wrong.length ? 1 : 0);
