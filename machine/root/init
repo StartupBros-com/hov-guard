@@ -1,0 +1,15 @@
+#!/bin/sh
+# The first program on the machine. It ends up as the loop in /usr/local/lib/agent.
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+# hov-guard makes no copies on a disk that is nearly full, so these say they are big ones.
+for folder in /home /var/tmp; do mount -t tmpfs -o size=2g,mode=1777 files $folder; done
+mkdir -p /dev/shm /run/you /home/you
+chown you:you /home/you
+chmod 755 /home /home/you
+chown you:you /run/you
+hostname laptop
+echo 0 >/proc/sys/kernel/printk
+su-exec you sh /usr/local/lib/home
+exec sh /usr/local/lib/agent
