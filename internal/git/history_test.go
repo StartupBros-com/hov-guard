@@ -102,12 +102,12 @@ func TestTheWayBackTakesNothing(t *testing.T) {
 		echo 1 >tracked.txt && git stash -q && echo 2 >tracked.txt && git stash -q`)
 	made, _ := b.sh(b.repo, "git rev-parse HEAD v9 stash@{0} stash@{1}")
 	out, _ := b.sh(b.repo, "sh '"+found[1]+"'")
-	since := regexp.MustCompile(`refs/hov-guard/since-\d+`).FindString(out)
 	aside := regexp.MustCompile(`in its place is in (\S+)`).FindStringSubmatch(out)
-	if since == "" || aside == nil {
+	if !strings.Contains(out, "refs/hov-guard") || aside == nil {
 		t.Fatalf("the way back said %q", out)
 	}
-	refs, _ := b.sh(b.repo, "git for-each-ref --format='%(objectname)' "+since)
+	b.sh(b.repo, "sh '"+found[1]+"'") // a second time takes nothing either
+	refs, _ := b.sh(b.repo, "git for-each-ref --format='%(objectname)' refs/hov-guard")
 	for _, hash := range strings.Fields(made) {
 		if !strings.Contains(refs, hash) {
 			t.Errorf("%s is under no ref:\n%s", hash, refs)
@@ -190,5 +190,11 @@ func TestAHistoryPutBackFromAWorktree(t *testing.T) {
 	// Once more changes nothing, and says nothing of work that was not done.
 	if again, _ := b.sh(side, "sh '"+found[1]+"'"); strings.Contains(again, "since") {
 		t.Errorf("the second time: %q", again)
+	}
+	// Nor when the worktree is gone, or its branch is in use in another.
+	b.sh(b.repo, "git worktree remove --force ../side && git checkout -q side")
+	out, _ = b.sh(b.repo, "sh '"+found[1]+"'")
+	if now, _ := b.sh(b.repo, "git symbolic-ref HEAD; git -C ../side rev-parse HEAD; ! git -C ../side symbolic-ref -q HEAD; cat ../side/secret.txt"); now != "refs/heads/side\n"+was+"s\n" {
+		t.Errorf("the worktree that was gone is at %q, not at %s: %s", now, was, out)
 	}
 }

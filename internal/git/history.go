@@ -109,23 +109,28 @@ func (h *hold) untouched(now string) bool {
 	}) == nil
 }
 
-// back is the part of the way back that puts the history where it was.
-func (h *hold) back(s *strings.Builder, git string) {
-	fmt.Fprintf(s, `# The history as it was. It stops here when a file that was changed since would be lost.
-common=%[2]s was=%[3]s rewritten="$kept/rewritten-$$"
-stands() {
-  %[1]s symbolic-ref -q HEAD >/dev/null || echo "$(%[1]s rev-parse -q --verify HEAD) HEAD"
-  %[1]s for-each-ref --format='%%(objectname) %%(refname)'
-  %[1]s rev-list -g refs/stash -- 2>/dev/null | sed 's|.*|& refs/stashed/&|'
-}
+// objects is the first part of the way back: what the rewrite pruned is there again.
+func (h *hold) objects(s *strings.Builder) {
+	fmt.Fprintf(s, `common=%s was=%s rewritten="$kept/rewritten-$$"
 cd "$kept/history/objects"
 find . -type f ! -path './info/*' ! -name 'multi-pack-index*' -exec sh -ec '
   for file; do
     [ -e "$0/objects/$file" ] || { mkdir -p "$0/objects/${file%%/*}" && cp -p "$file" "$0/objects/$file"; }
   done' "$common" {} +
+`, quoted(h.common), quoted(h.head))
+}
+
+// back is the part of the way back that puts the history where it was.
+func (h *hold) back(s *strings.Builder, git string) {
+	fmt.Fprintf(s, `# The history as it was. It stops here when a file that was changed since would be lost.
 cd "$top"
+stands() {
+  %[1]s symbolic-ref -q HEAD >/dev/null || echo "$(%[1]s rev-parse -q --verify HEAD) HEAD"
+  %[1]s for-each-ref --format='%%(objectname) %%(refname)'
+  %[1]s rev-list -g refs/stash -- 2>/dev/null | sed 's|.*|& refs/stashed/&|'
+}
 since=$(stands | while read -r line; do grep -qxF -e "$line" "$kept/left" || echo "$line"; done)
-`, git, quoted(h.common), quoted(h.head))
+`, git)
 	if h.head != "" {
 		fmt.Fprintf(s, `now=$(%[1]s rev-parse -q --verify 'HEAD^{tree}' || %[1]s hash-object -t tree /dev/null)
 %[1]s update-index -q --refresh || true
@@ -154,12 +159,19 @@ done
 	if h.head != "" && h.branch == "" {
 		fmt.Fprintf(s, "%s update-ref --no-deref HEAD \"$was\"\n", git)
 	} else if h.linked {
-		fmt.Fprintf(s, "%s symbolic-ref HEAD %s\n", git, quoted("refs/heads/"+h.branch))
+		fmt.Fprintf(s, `branch=%[2]s
+if [ "$(%[1]s symbolic-ref -q HEAD)" = "$branch" ]; then :
+elif %[1]s worktree list --porcelain | grep -qxF "branch $branch"; then %[1]s update-ref --no-deref HEAD "$was" # it is in use elsewhere by now
+else %[1]s symbolic-ref HEAD "$branch"; fi
+`, git, quoted("refs/heads/"+h.branch))
 	}
 	fmt.Fprintf(s, `if [ -n "$since" ]; then
-  echo "$since" | while read -r hash ref; do %[1]s update-ref "refs/hov-guard/since-$$/${ref#refs/}" "$hash"; done
-  echo "What was committed or stashed since the rewrite is kept under refs/hov-guard/since-$$; git log --all shows it."
+  echo "$since" | while read -r hash ref; do
+    case $ref in refs/hov-guard/*) ;; *) ref=refs/hov-guard/since-$$/${ref#refs/} ;; esac
+    %[1]s update-ref "$ref" "$hash"
+  done
+  echo "What was committed or stashed since the rewrite is kept under refs/hov-guard; git log --all shows it."
 fi
-stands >"$kept/left"
+stands | grep -v ' refs/hov-guard/' >"$kept/left" || true # for the next time
 `, git)
 }

@@ -137,11 +137,18 @@ func statement(code string, python bool) string {
 	code = code[:min(len(code), 512)]
 	depth := 0
 	for i := 0; i < len(code); {
-		if python && code[i] == '#' || !python && strings.HasPrefix(code[i:], "//") {
-			return strings.TrimSpace(code[:i])
-		}
 		if end := skipped(code, i, python); end > i {
-			i = end
+			switch rest := code[i:]; {
+			case code[i] == '#' || strings.HasPrefix(rest, "//"):
+				_, rest, more := strings.Cut(rest, "\n")
+				if code = code[:i]; more {
+					code += "\n" + rest
+				}
+			case strings.HasPrefix(rest, "/*"):
+				code = code[:i] + code[end:]
+			default:
+				i = end
+			}
 			continue
 		}
 		switch code[i] {

@@ -382,7 +382,7 @@ export top=%s instead="$kept/replaced-$$"
 `, h.call.command, time.Now().Format("2 January 2006 at 15:04"), quoted(h.dir), quoted(h.top))
 	s.WriteString(aside)
 	if h.refs != "" {
-		h.back(&s, git)
+		h.objects(&s)
 	}
 	if h.linked && h.head != "" { // the worktree may be gone by then, by this call or a later one
 		fmt.Fprintf(&s, "if [ ! -e \"$top\" ]; then\n  git -C %s worktree add -f --detach \"$top\" %s\n", quoted(h.common), h.head)
@@ -390,6 +390,9 @@ export top=%s instead="$kept/replaced-$$"
 			fmt.Fprintf(&s, "  git -C \"$top\" checkout -q %s -- || true # it can be in use elsewhere by now\n", quoted(h.branch))
 		}
 		s.WriteString("fi\n")
+	}
+	if h.refs != "" {
+		h.back(&s, git)
 	}
 	if len(h.files) > 0 {
 		s.WriteString(`cd "$kept/files"
