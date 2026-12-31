@@ -2576,7 +2576,7 @@ func (c *checkout) copy(store, session string) {
 			if one.now.Ctime >= began || min(one.now.Ctime, one.now.Mtime) >= began-int64(early) {
 				one.now.By = session
 			}
-		case c.Seen > 0 && one.now.Ctime > c.Seen-int64(tick):
+		case c.Seen > 0 && one.now.Ctime > c.Seen-int64(tick), c.Seen == 0 && c.during(one.now.Ctime):
 			one.now.By = c.maker(one.path, one.now.Ctime, session)
 		}
 		if folders(c.Top, filepath.Join(c.dir, "files"), one.path, made) != nil || !c.take(one.path, one.now, one.info.Mode().Perm()) {
@@ -2657,6 +2657,12 @@ func (c *checkout) maker(path string, at int64, agent string) string {
 		agent = both(agent, other)
 	}
 	return agent
+}
+
+// during reports a time at which a command ran that has come back. It tells who made a file in a
+// checkout that no listing has worked in yet, where all else was there before who knows when.
+func (c *checkout) during(at int64) bool {
+	return slices.ContainsFunc(c.Did, func(one run) bool { return at >= one.From-int64(tick) && at <= one.To })
 }
 
 // began is when a session's first command ran. Outside a checkout, what has changed since then

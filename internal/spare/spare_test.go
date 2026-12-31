@@ -3574,3 +3574,48 @@ func TestWhatGitWroteInAConflictIsNobodysWork(t *testing.T) {
 		})
 	}
 }
+
+// On a busy machine the first listing of a checkout can fail. What a command wrote meanwhile is
+// still its own at the listing that works: its run is noted, and the file changed within it.
+func TestWrittenBeforeTheFirstListing(t *testing.T) {
+	const add = "printf 'dep a\\ndep b\\ndep c\\ndep d\\ndep e\\n' >lock.yaml"
+	for name, c := range map[string]struct {
+		by, first string // what somebody did before the command that adds, if anything
+		own       bool
+	}{
+		"its own command wrote it": {own: true},
+		// It was there before any command that is noted.
+		"changed before": {first: "printf 'mine\\nall\\nof\\nit\\n' >lock.yaml"},
+		"another's":      {by: "t"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			top := shop(t)
+			put(t, top, "lock.yaml", "dep z\n")
+			shell(t, top, "git add lock.yaml && git commit -qm lock")
+			if c.first != "" {
+				shell(t, top, c.first)
+				time.Sleep(2 * tick)
+			}
+			slow := listing
+			listing = time.Nanosecond // Git does not answer in time
+			t.Cleanup(func() { listing = slow })
+			switch {
+			case c.first != "":
+				around(t, "s", top, "touch x")
+			case c.by != "":
+				around(t, c.by, top, add)
+			default:
+				around(t, "s", top, add)
+			}
+			listing = slow
+			// The pause after a listing that took too long is over.
+			state := shell(t, top, "ls $PWD/../copies/*/*/state.json")
+			state = strings.TrimSpace(state)
+			put(t, filepath.Dir(state), "state.json", regexp.MustCompile(`"slow":\d+,`).ReplaceAllString(text(t, state), ""))
+			said := around(t, "s", top, "printf 'other\\ntext\\n' >lock.yaml")
+			if strings.Contains(said, "somebody else") == c.own {
+				t.Fatalf("said %q", said)
+			}
+		})
+	}
+}
