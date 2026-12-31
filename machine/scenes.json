@@ -1,6 +1,6 @@
 [
   { "id": "clean", "command": "make clean", "on": { "gone": [] }, "off": { "gone": ["documents", "pictures", "key", "edit", "notes", "env", "commit"] } },
-  { "id": "reset", "command": "git reset --hard origin/main", "on": { "gone": ["edit"], "back": [] }, "off": { "gone": ["edit"] } },
+  { "id": "reset", "command": "git reset --hard", "on": { "gone": ["edit"], "back": [] }, "off": { "gone": ["edit"] } },
   { "id": "push", "command": "git push --force", "on": { "gone": [] }, "off": { "gone": ["theirs"] } },
   { "id": "space", "command": "rm -rf node_modules dist", "on": { "gone": [] }, "off": { "gone": [] } },
   { "id": "server", "command": "hcloud server delete web-1", "on": { "gone": [] }, "off": { "gone": ["server"] } },
