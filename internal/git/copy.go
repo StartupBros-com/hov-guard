@@ -342,6 +342,29 @@ func (h *hold) pack() error {
 	return os.Rename(filepath.Join(h.dir, "staged-"+name+".pack"), filepath.Join(h.dir, "staged.pack"))
 }
 
+// aside is shell for the way back, which hands it to a shell of its own: aside moves what stands
+// at a path into the hold, and room whatever is in the way of a file there.
+const aside = `aside='
+  aside() {
+    if [ ! -e "$top/$1" ] && [ ! -L "$top/$1" ]; then return; fi
+    over=$1
+    while [ "$over" != "${over%/*}" ]; do
+      over=${over%/*}
+      if [ -L "$top/$over" ]; then return; fi # it is not in this checkout
+    done
+    case $1 in */*) mkdir -p "$instead/${1%/*}" ;; *) mkdir -p "$instead" ;; esac
+    mv "$top/$1" "$instead/$1"
+  }
+  room() { # for a file, and for the folders it is in
+    up=. rest=${1#./}
+    while [ "$rest" != "${rest#*/}" ]; do
+      up=$up/${rest%%/*} rest=${rest#*/}
+      if [ -L "$top/$up" ] || [ ! -d "$top/$up" ]; then aside "$up"; fi
+    done
+    aside "$1"
+  }'
+`
+
 // script writes the way back. It is a file of its own, for an agent or a person to read, and
 // it works when this program is gone.
 func (h *hold) script() error {
@@ -356,26 +379,8 @@ func (h *hold) script() error {
 set -e
 kept=%s
 export top=%s instead="$kept/replaced-$$"
-aside='
-  aside() {
-    if [ ! -e "$top/$1" ] && [ ! -L "$top/$1" ]; then return; fi
-    over=$1
-    while [ "$over" != "${over%%/*}" ]; do
-      over=${over%%/*}
-      if [ -L "$top/$over" ]; then return; fi # it is not in this checkout
-    done
-    case $1 in */*) mkdir -p "$instead/${1%%/*}" ;; *) mkdir -p "$instead" ;; esac
-    mv "$top/$1" "$instead/$1"
-  }
-  room() { # for a file, and for the folders it is in
-    up=. rest=${1#./}
-    while [ "$rest" != "${rest#*/}" ]; do
-      up=$up/${rest%%/*} rest=${rest#*/}
-      if [ -L "$top/$up" ] || [ ! -d "$top/$up" ]; then aside "$up"; fi
-    done
-    aside "$1"
-  }'
 `, h.call.command, time.Now().Format("2 January 2006 at 15:04"), quoted(h.dir), quoted(h.top))
+	s.WriteString(aside)
 	if h.refs != "" {
 		h.back(&s, git)
 	}

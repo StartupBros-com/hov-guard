@@ -25,6 +25,7 @@ func TestDecideLoopOntoOneName(t *testing.T) {
 		{"each file is read before the next", "{repo}", `for f in *.csv; do mv "$f" input.txt; ./run-job; done`, "", "", ""},
 		{"and by a redirect", "{repo}", `for f in *.csv; do mv "$f" input.txt; cat <input.txt >>all.txt; done`, "", "", ""},
 		{"in a substitution", "{repo}", `for f in *.csv; do mv "$f" input.txt; echo "$(./run-job)"; done`, "", "", ""},
+		{"one at a time for a program that waits", "{repo}", `for f in *.csv; do mv "$f" input.txt; sleep 30; done`, "", "", ""},
 		{"another name than the file's", "{repo}", `for f in *.csv; do mv "${f}.bak" archive; done`, "", "", ""},
 		{"a part of the file's name", "{repo}", `for f in *.csv; do mv "${f%.csv}" archive; done`, "", "", ""},
 		{"only the newer ones", "{repo}", `for f in *.csv; do mv -u "$f" notes.md; done`, "", "", ""},

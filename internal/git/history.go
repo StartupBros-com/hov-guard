@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	"github.com/StartupBros-com/hov-guard/internal/host/filepath"
@@ -112,42 +113,53 @@ func (h *hold) untouched(now string) bool {
 func (h *hold) back(s *strings.Builder, git string) {
 	fmt.Fprintf(s, `# The history as it was. It stops here when a file that was changed since would be lost.
 common=%[2]s was=%[3]s rewritten="$kept/rewritten-$$"
+stands() {
+  %[1]s symbolic-ref -q HEAD >/dev/null || echo "$(%[1]s rev-parse -q --verify HEAD) HEAD"
+  %[1]s for-each-ref --format='%%(objectname) %%(refname)'
+  %[1]s rev-list -g refs/stash -- 2>/dev/null | sed 's|.*|& refs/stashed/&|'
+}
 cd "$kept/history/objects"
 find . -type f ! -path './info/*' ! -name 'multi-pack-index*' -exec sh -ec '
   for file; do
     [ -e "$0/objects/$file" ] || { mkdir -p "$0/objects/${file%%/*}" && cp -p "$file" "$0/objects/$file"; }
   done' "$common" {} +
 cd "$top"
-since=$({
-  %[1]s symbolic-ref -q HEAD >/dev/null || echo "$(%[1]s rev-parse -q --verify HEAD) HEAD"
-  %[1]s for-each-ref --format='%%(objectname) %%(refname)'
-  %[1]s rev-list -g refs/stash -- 2>/dev/null | sed 's|.*|& refs/stashed/&|'
-} | while read -r line; do grep -qxF -e "$line" "$kept/left" || echo "$line"; done)
+since=$(stands | while read -r line; do grep -qxF -e "$line" "$kept/left" || echo "$line"; done)
 `, git, quoted(h.common), quoted(h.head))
 	if h.head != "" {
 		fmt.Fprintf(s, `now=$(%[1]s rev-parse -q --verify 'HEAD^{tree}' || %[1]s hash-object -t tree /dev/null)
 %[1]s update-index -q --refresh || true
 %[1]s read-tree -n -m "$now" "$was"
-%[1]s diff-index --cached -z --name-only --diff-filter=D "$was" >"$kept/coming"
-xargs -0 sh -ec "$aside"'
-  for file; do
-    if [ ! -e "$top/$file/.git" ]; then room "$file"; fi
-  done' sh <"$kept/coming"
+%[1]s diff-tree -r -z --name-only --diff-filter=A "$now" "$was" >"$kept/coming"
+if [ -s "$kept/coming" ]; then # but not what is staged as it was
+  xargs -0 %[1]s --literal-pathspecs diff-index --cached -z --name-only --diff-filter=D "$was" -- <"$kept/coming" |
+    xargs -0 sh -ec "$aside"'
+      for file; do
+        if [ ! -e "$top/$file/.git" ]; then room "$file"; fi
+      done' sh
+fi
 %[1]s read-tree -m -u "$now" "$was"
 `, git)
+	}
+	names := recorded
+	if h.linked { // that HEAD is the main worktree's, which may be elsewhere by now
+		names = slices.DeleteFunc(slices.Clone(recorded), func(name string) bool { return name == "HEAD" })
 	}
 	fmt.Fprintf(s, `mkdir -p "$rewritten"
 for name in %s; do
   if [ -e "$common/$name" ]; then mv "$common/$name" "$rewritten/$name"; fi
   if [ -e "$kept/history/$name" ]; then cp -Rp "$kept/history/$name" "$common/$name"; fi
 done
-`, strings.Join(recorded, " "))
+`, strings.Join(names, " "))
 	if h.head != "" && h.branch == "" {
 		fmt.Fprintf(s, "%s update-ref --no-deref HEAD \"$was\"\n", git)
+	} else if h.linked {
+		fmt.Fprintf(s, "%s symbolic-ref HEAD %s\n", git, quoted("refs/heads/"+h.branch))
 	}
 	fmt.Fprintf(s, `if [ -n "$since" ]; then
   echo "$since" | while read -r hash ref; do %[1]s update-ref "refs/hov-guard/since-$$/${ref#refs/}" "$hash"; done
   echo "What was committed or stashed since the rewrite is kept under refs/hov-guard/since-$$; git log --all shows it."
 fi
+stands >"$kept/left"
 `, git)
 }

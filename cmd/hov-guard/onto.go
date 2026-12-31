@@ -32,9 +32,10 @@ func (d *decider) ontoOneName(loop *syntax.ForClause, sh *shell) {
 		}
 	}
 	busy := false
+	// In the loop a cd goes elsewhere, and a sleep can be for a program that reads each file.
 	syntax.Walk(loop, func(node syntax.Node) bool {
 		if c, ok := node.(*syntax.CallExpr); ok && c != call {
-			busy = busy || !idle(c) || slices.Contains([]string{"cd", "pushd", "popd"}, called(c))
+			busy = busy || !idle(c) || slices.Contains([]string{"cd", "pushd", "popd", "sleep"}, called(c))
 		}
 		return !busy
 	})

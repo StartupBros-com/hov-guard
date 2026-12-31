@@ -129,6 +129,7 @@ func TestDecideInlineCode(t *testing.T) {
 		{"a test of the name first", "", `node -e "const fs=require('fs'); const d='{home}'; if (d) { fs.rmSync(d,{recursive:true}) }"`, "home", "{home}", "fixed"},
 		{"a folder that goes on in the next line", "", "node - <<'EOF'\nconst fs = require('fs')\nconst d = '{home}'\n  + '/shop/build'\nfs.rmSync(d, {recursive: true})\nEOF", "", "", ""},
 		{"one that goes on after a plus", "", "node - <<'EOF'\nconst fs = require('fs')\nconst d = '{home}' +\n  '/shop/build'\nfs.rmSync(d, {recursive: true})\nEOF", "", "", ""},
+		{"a comment in between", "", "node - <<'EOF'\nconst fs = require('fs')\nconst d = '{home}'\n/* clean up */\n// all of it\nfs.rmSync(d, {recursive: true})\nEOF", "home", "{home}", "fixed"},
 		{"no semicolons", "", "node - <<'EOF'\nconst fs = require('fs')\nconst d = '{home}'\nfs.rmSync(d, {recursive: true})\nEOF", "home", "{home}", "fixed"},
 		{"an import over lines", "", "python3 - <<'EOF'\nfrom shutil import (\n    copytree,\n    rmtree as wipe,\n)\nwipe('{home}')\nEOF", "home", "{home}", "fixed"},
 		{"node, taken under another name", "", `node -e "const {rmSync: wipe} = require('fs'); wipe('{home}', {recursive: true, force: true})"`, "home", "{home}", "fixed"},

@@ -154,8 +154,8 @@ func statement(code string, python bool) string {
 			depth--
 		case '\n':
 			// JavaScript goes on where a line ends in an operator, or the next starts with one.
-			next, before := strings.TrimLeft(code[i:], " \t\r\n"), strings.TrimSpace(code[:i])
-			goes := !python && (before == "" || strings.HasSuffix(before, "+") || next != "" && strings.ContainsRune("+-*/%.?:&|^<>=,([", rune(next[0])) && !strings.HasPrefix(next, "//"))
+			next, before := uncommented(code[i:]), strings.TrimSpace(code[:i])
+			goes := !python && (before == "" || strings.HasSuffix(before, "+") || next != "" && strings.ContainsRune("+-*/%.?:&|^<>=,([", rune(next[0])))
 			if depth == 0 && !goes {
 				return before
 			}
@@ -167,4 +167,20 @@ func statement(code string, python bool) string {
 		i++
 	}
 	return strings.TrimSpace(code)
+}
+
+// uncommented is JavaScript from its next word on.
+func uncommented(code string) string {
+	for {
+		code = strings.TrimLeft(code, " \t\r\n")
+		ok := false
+		if strings.HasPrefix(code, "//") {
+			_, code, ok = strings.Cut(code, "\n")
+		} else if strings.HasPrefix(code, "/*") {
+			_, code, ok = strings.Cut(code, "*/")
+		}
+		if !ok {
+			return code
+		}
+	}
 }
