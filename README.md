@@ -97,12 +97,12 @@ On a Mac with an Apple processor the folder is `shared-darwin-arm64`.
 1. Install hov-guard as above, in each agent DCG guards for you. DCG also works in agents that hov-guard doesn't, such as Cursor, Copilot and Gemini CLI. Keep it for those, and for Codex, omp and Antigravity CLI on Windows, where we have not tried hov-guard.
 2. Close your agents' open sessions, then take DCG out.
 
-   **If you are done with DCG**, use its own uninstaller. It asks first, takes DCG out of every agent its installer set up, the ones hov-guard doesn't work in included, and deletes the program with its settings and history (`--keep-config` keeps the settings):
+   **If you are done with DCG**, use its own uninstaller. It asks first, takes DCG out of every agent its installer set up, the ones hov-guard doesn't work in included, and deletes the program. The two options keep your settings and history, which it would delete otherwise:
 
    ```bash
    cd ~
    git clone --depth 1 --branch v0.18.1 https://github.com/Dicklesworthstone/destructive_command_guard dcg-source
-   bash dcg-source/uninstall.sh
+   bash dcg-source/uninstall.sh --keep-config --keep-history
    ```
 
    Some setups need one thing more:
@@ -127,7 +127,7 @@ On a Mac with an Apple processor the folder is `shared-darwin-arm64`.
    In the other agents where you installed hov-guard, and only there, take DCG out: for Antigravity CLI run `dcg uninstall --agy`, in omp delete `~/.omp/agent/extensions/dcg-guard.ts`, and in Codex take its entry out of `~/.codex/hooks.json`.
 3. Open a new session. In Codex, start `codex` and approve: it remembers your approvals by a hook's place in the file, so it can ask about your other hooks once more.
 
-In that order each agent that has hov-guard always has a guard on. While both are, either can refuse a command. To go back, put DCG back in each agent first (`dcg install`, `--agy` and `--omp`, its entry in Codex, and delete the `DCG_BYPASS` line), then [remove hov-guard](#update-or-remove-it).
+In that order each agent that has hov-guard always has a guard on. While both are, either can refuse a command. To go back, put DCG back first. If you uninstalled it, [install it again](https://github.com/Dicklesworthstone/destructive_command_guard#quick-install-verified-release), which also sets up the agents it finds. If you only switched it off, undo that in each agent (`dcg install`, `--agy` and `--omp`, its entry in Codex, and delete the `DCG_BYPASS` line). Then [remove hov-guard](#update-or-remove-it).
 
 ## What it refuses
 
