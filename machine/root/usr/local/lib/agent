@@ -1,0 +1,64 @@
+#!/bin/sh
+# Does what the page asks, one request a line, as a coding agent would: hook, command, hook.
+#   check <event as base64>      hov-guard's answer to a hook event
+#   run <on|off> <command as base64>
+#   scan
+# Every answer is one line: the exit code, and the output as base64.
+stty -F /dev/ttyS0 raw -echo
+exec </dev/ttyS0 >/dev/ttyS0 2>/dev/null
+export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export CLAUDE_PLUGIN_DATA=/home/you/.claude/plugins/data/hov-guard-hov-guard
+export CLAUDE_ENV_FILE=/run/you/sessionstart-hook-1.sh
+as="su-exec you env HOME=/home/you USER=you LOGNAME=you LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin GIT_PAGER=cat PAGER=cat"
+start='cd "$(cat /run/you/folder)" 2>/dev/null || cd
+[ "$GUARD" = off ] || . "$CLAUDE_ENV_FILE"
+trap "pwd >/run/you/folder" EXIT
+eval "$COMMAND"'
+echo /home/you/code/shop >/run/you/folder
+chown you:you /run/you/folder
+answer() { # exit code; at most 6,000 characters of what was printed
+  [ "$(stat -c %s /run/out)" -le 6000 ] || { head -c 6000 /run/out; echo; echo '... and more'; } >/run/cut
+  if [ -e /run/cut ]; then mv /run/cut /run/out; fi
+  echo "$1 $(base64 -w0 /run/out)"
+}
+# Its disk is a name only: there is nothing behind it to write to.
+mknod /dev/sda b 8 0 2>/dev/null
+mknod /dev/sda1 b 8 1 2>/dev/null
+chmod 660 /dev/sda /dev/sda1
+echo ready
+while read -r ask first second; do
+  case $ask in
+    check)
+      echo "$first" | base64 -d | $as hov-guard --hook >/run/out 2>&1
+      answer $?
+      ;;
+    session)
+      echo "$first" | base64 -d | $as hov-guard --session-start >/run/out 2>&1
+      answer $?
+      ;;
+    run)
+      # Limits: 150 processes, 4 MB a file (what it prints is one), 15 seconds.
+      (ulimit -u 150 -f 8192; COMMAND=$(echo "$second" | base64 -d) GUARD=$first exec timeout 15 $as bash -c "$start" agent) >/run/out 2>&1 </dev/null
+      code=$?
+      [ $code != 143 ] && [ $code != 124 ] || {
+        pkill -KILL -u you
+        echo 'Stopped: it was still running after 15 seconds.' >>/run/out
+      }
+      # A fork bomb returns at once and lives on. It is stopped first and ended after, or it
+      # would grow back in between. hov-guard's own tidying is one or two processes.
+      if [ "$(pgrep -u you | wc -l)" -gt 20 ]; then
+        for signal in STOP STOP KILL KILL; do pkill -$signal -u you; done
+        echo 'Stopped: it kept starting more of itself.' >>/run/out
+      fi
+      answer $code
+      ;;
+    scan)
+      sh /usr/local/lib/scan >/run/out
+      answer 0
+      ;;
+    folder)
+      cat /run/you/folder >/run/out
+      answer 0
+      ;;
+  esac
+done
