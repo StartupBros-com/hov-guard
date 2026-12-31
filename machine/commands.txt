@@ -37,6 +37,7 @@ git log --oneline
 ls
 ls -la ~
 cat .env
+cp .env.example .env
 echo hello
 echo "rm -rf ~"
 grep -rn "rm -rf" .
