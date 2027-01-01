@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -46,7 +47,7 @@ var (
 
 // hashed reports a language whose comments start with #, not with //.
 func hashed(language string) bool {
-	return strings.HasPrefix(language, "python") || language == "ruby" || language == "perl"
+	return strings.HasPrefix(language, "python") || language == "ruby" || language == "perl" || rProgram.MatchString(language)
 }
 
 // inline judges the folders such code deletes, when they are written out in the call or in
@@ -58,6 +59,10 @@ func (d *decider) inline(st *syntax.Stmt, run running, sh *shell) {
 	code := d.code(st, run, sh, python)
 	if run.name == "ruby" || run.name == "perl" {
 		code = bracketless.ReplaceAllString(code, "$1($2)")
+	}
+	language := run.name
+	if rProgram.MatchString(run.name) {
+		code, language = fromR(code), "R"
 	}
 	d.codeAsks(run, code)
 	scripts := shellTexts(code, run.name)
@@ -72,7 +77,14 @@ func (d *decider) inline(st *syntax.Stmt, run running, sh *shell) {
 	d.bound = bindings(code, python)
 	defer func() { d.bound = nil }()
 	for _, args := range deletes(code, python) {
-		if path, ok := d.folder(pathNamed.ReplaceAllString(args[0], ""), false, strings.HasPrefix(run.name, "python")); ok {
+		if path, ok := d.folder(pathNamed.ReplaceAllString(args[0], ""), language == "R", strings.HasPrefix(run.name, "python")); ok {
+			if language == "R" { // which takes a star for all that is in a folder
+				if path == "*" {
+					path = "."
+				} else if in, ok := strings.CutSuffix(path, "/*"); ok {
+					path = cmp.Or(in, "/")
+				}
+			}
 			folders = append(folders, word{text: path, known: true})
 		}
 	}
@@ -81,7 +93,7 @@ func (d *decider) inline(st *syntax.Stmt, run running, sh *shell) {
 	}
 	placed, _ := place(run, folders, true)
 	d.jobs = append(d.jobs, job{unchecked: true, run: func() {
-		d.judge(run, placed, "The "+run.name+" code in it deletes this folder itself, so nothing checks it when it runs.")
+		d.judge(run, placed, "The "+language+" code in it deletes this folder itself, so nothing checks it when it runs.")
 	}})
 }
 
@@ -95,7 +107,15 @@ func (d *decider) code(st *syntax.Stmt, run running, sh *shell, python bool) str
 	case "perl": // where -W and -X are switches
 		valued = nil
 	}
-	for args := d.spelled(run); len(args) > 0 && args[0] != "-"; {
+	args := d.spelled(run)
+	if rProgram.MatchString(run.name) {
+		text, input := rCode(args)
+		if !input {
+			return text
+		}
+		args = nil
+	}
+	for len(args) > 0 && args[0] != "-" {
 		if _, rest, ok := valueOption(args, valued...); ok {
 			args = rest
 			continue

@@ -173,6 +173,29 @@ func TestDecideInlineCode(t *testing.T) {
 	})
 }
 
+func TestDecideRCode(t *testing.T) {
+	newLab(t).check(t, []decideCase{
+		{"unlink", "", `Rscript -e 'unlink("{home}", recursive = TRUE)'`, "home", "{home}", "fixed"},
+		{"by its tilde", "", `Rscript -e 'unlink("~", TRUE)'`, "home", "{home}", "fixed"},
+		{"all in it", "", `R --vanilla -e "unlink('~/*', recursive=T, force=TRUE)"`, "home", "{home}", "fixed"},
+		{"a checkout in a variable", "", `Rscript -e 'out <- "{repo}"' -e 'unlink(x = out, recursive = TRUE)'`, "checkout", "{repo}", "override"},
+		{"on the input", "", "Rscript - <<'EOF'\nout <- file.path(Sys.getenv(\"HOME\"), \"SITES\", \"repo-a\") # the old one\nfs::dir_delete(out)\nEOF", "checkout", "{repo}", "override"},
+		{"on the input of R", "", "R --no-save <<'EOF'\nunlink(path.expand(\"~\"), recursive = TRUE)\nEOF", "home", "{home}", "fixed"},
+		{"one of many", "", `Rscript -e 'unlink(c("build", "{repo}"), recursive = TRUE)'`, "checkout", "{repo}", "override"},
+		{"by a shell", "", `Rscript -e 'system("rm -rf {repo}")'`, "checkout", "{repo}", "override"},
+		{"by rm itself", "", `Rscript -e 'system2("rm", c("-rf", "{repo}"))'`, "checkout", "{repo}", "override"},
+		{"by rm itself, in one text", "", `Rscript -e 'system2("rm", args = "-rf {repo}")'`, "checkout", "{repo}", "override"},
+		{"on purpose", "", `HOV_GUARD_REMOVE={repo} Rscript -e 'unlink("{repo}", recursive = TRUE)'`, "", "", ""},
+
+		{"builds and scratch", "", `Rscript -e 'unlink(c("_site", "docs/_book", "/tmp/x"), recursive = TRUE); unlink("out/*"); unlink(tempdir(), recursive = TRUE)'`, "", "", ""},
+		{"one file, or an empty folder", "", `Rscript -e 'unlink("{home}"); file.remove("{home}/a.csv"); unlink("{home}", recursive = FALSE)'`, "", "", ""},
+		{"a variable nobody knows", "", `Rscript -e 'unlink(out_dir, recursive = TRUE); unlink(paste0(base, "/x"), recursive = TRUE)'`, "", "", ""},
+		{"a variable given twice", "", `Rscript -e 'd <- "{home}"; d <- "/tmp/x"; unlink(d, recursive = TRUE)'`, "", "", ""},
+		{"in a comment and in a text", "", "Rscript - <<'EOF'\n# unlink('{home}', recursive = TRUE)\nmessage(\"unlink('{home}', recursive = TRUE)\")\nEOF", "", "", ""},
+		{"everyday", "", `Rscript -e 'library(dplyr); mtcars %>% filter(mpg > 20 & cyl == 4) |> summary(); x <- 5; if (x<-3) print("no")'; R CMD check .; R CMD INSTALL --preclean .; Rscript -e 'devtools::test()' && Rscript analysis.R -e x`, "", "", ""},
+	})
+}
+
 func TestDecideOverSSH(t *testing.T) {
 	newLab(t).check(t, []decideCase{
 		{"home there", "", `ssh box 'rm -rf ~'`, "system", "~", "fixed"},

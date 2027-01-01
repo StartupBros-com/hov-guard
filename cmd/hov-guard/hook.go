@@ -269,7 +269,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 		if ev.foreign() && !refuses {
 			with = ev.bring()
 		}
-		if with != "" || !ev.foreign() && standInComing(ev.Session, req.Command) {
+		if with != "" || !ev.foreign() && standInComing(ev.Session, req.Command) || ev.Host == posit && ev.Tool == "Bash" && putOnPath() && !movesRm(req.Command) {
 			req.NoStandIn = false
 			d, a = judge()
 		}

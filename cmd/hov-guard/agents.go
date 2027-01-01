@@ -479,6 +479,25 @@ func sharedFolder() string {
 	return filepath.Join(folder, links)
 }
 
+// putOnPath reports that the user's settings of Posit Assistant put the stand-ins first on the PATH
+// of its shells. Nothing else can: it takes no other command from a hook.
+func putOnPath() bool {
+	var has struct {
+		Env struct {
+			Set struct{ PATH string } `json:"set"`
+		} `json:"env"`
+	}
+	assistant := filepath.Join(os.Getenv("CLAUDE_PLUGIN_DATA"), "..", "..", "..", "..")
+	text, err := os.ReadFile(filepath.Join(assistant, "settings.json"))
+	if err != nil || json.Unmarshal(text, &has) != nil {
+		return false
+	}
+	first, _, _ := strings.Cut(strings.ReplaceAll(has.Env.Set.PATH, "{env:HOME}", os.Getenv("HOME")), string(filepath.ListSeparator))
+	folder := sharedFolder()
+	_, err = os.Stat(filepath.Join(folder, "rm"))
+	return err == nil && filepath.Clean(first) == folder
+}
+
 // bring is the command with a first line that puts the stand-ins first on its PATH, "" when
 // an rm in it would not reach them all the same. The line loads a file: Codex holds a command
 // against the user's own rules only while every word of it is plain, which "$PATH" is not.

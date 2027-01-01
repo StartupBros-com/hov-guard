@@ -62,7 +62,7 @@ func renamed(code, language string) string {
 	names, assigned := map[string]string{}, []string(nil)
 	imports, taken, assigns := pythonImport, importedAs, pythonAssign
 	if !python {
-		if language == "ruby" || language == "perl" || language == "php" {
+		if language == "ruby" || language == "perl" || language == "php" || rProgram.MatchString(language) {
 			return code
 		}
 		imports, taken, assigns = nodeTaken, takenAs, nodeAssign

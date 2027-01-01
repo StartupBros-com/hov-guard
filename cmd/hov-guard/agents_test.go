@@ -543,6 +543,8 @@ func TestPosit(t *testing.T) {
 	for name, ev := range map[string]map[string]any{
 		"terraform destroy": event("PreToolUse", "bash", map[string]any{"command": "terraform destroy"}),
 		"from Python":       code("python", "import shutil\nshutil.rmtree('/usr')"),
+		"from R":            code("r", `old <- "/usr"; unlink(old, recursive = TRUE)`),
+		"from R, untold":    event("PreToolUse", "executeCode", map[string]any{"code": `unlink("/usr", recursive = TRUE)`, "description": "tidy"}),
 		"only known later":  event("PreToolUse", "bash", map[string]any{"command": `rm -rf "$(cat target)"`}),
 	} {
 		if got := p.in("--hook", ev, posit); !strings.Contains(got, `"permissionDecision":"deny"`) {
@@ -558,6 +560,22 @@ func TestPosit(t *testing.T) {
 	} {
 		if got := p.in("--hook", ev, posit); got != "" {
 			t.Errorf("%s: %s", name, got)
+		}
+	}
+	// The stand-ins are there, and the user's settings put them on PATH.
+	shared := filepath.Join(p.data, "sessions", "shared-"+runtime.GOOS+"-"+runtime.GOARCH, "bin")
+	settings := filepath.Join(p.data, "..", "..", "..", "..", "settings.json")
+	late := event("PreToolUse", "bash", map[string]any{"command": `rm -rf "$(cat target)"`})
+	for path, refused := range map[string]bool{"/opt/tools:" + shared: true, shared + ":{env:PATH}": false} {
+		text, err := json.Marshal(map[string]any{"env": map[string]any{"set": map[string]any{"PATH": path}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(settings, text, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.in("--hook", late, posit); strings.Contains(got, "deny") != refused {
+			t.Errorf("with PATH %s: %s", path, got)
 		}
 	}
 	remove := event("PreToolUse", "executeCode", map[string]any{"language": "r", "code": "file.remove('.env')", "description": "tidy"})
