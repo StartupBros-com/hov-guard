@@ -624,6 +624,16 @@ func TestPosit(t *testing.T) {
 	}
 }
 
+// Both ways of putting a line in front end here, the one of Windows too.
+func TestChangedCommandAnswersForNobody(t *testing.T) {
+	in := map[string]any{"command": "x"}
+	for agent, want := range map[string]string{muse: "allow", vscode: "", copilot: "", grok: "", "": ""} {
+		if got := (event{Host: agent}).changed(in); got.Decision != want || got.Input == nil {
+			t.Errorf("%q: %+v", agent, got)
+		}
+	}
+}
+
 func TestMuse(t *testing.T) {
 	p, repo := install(t), someRepository(t)
 	scripts(t, repo)

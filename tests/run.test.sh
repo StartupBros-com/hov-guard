@@ -209,6 +209,10 @@ check 'Muse: a check that breaks refuses the command' 'the check itself failed e
   "$(muse with-muse release before "$bash" | grep -o 'the check itself failed\|^exit 2' | xargs)"
 check 'Muse: the plugin names files that are there' 'hooks/muse-session.sh hooks/muse-before.sh hooks/muse-after.sh hooks/muse-failed.sh' \
   "$(jq -r '.capabilities.hooks[].command[1]' .muse-plugin/plugin.json | while read -r file; do ls "$file"; done | xargs)"
+# Codex and Muse Code read the same marketplace file. Codex takes the first entry, as it is in the one
+# of Claude Code, and Muse Code the one that it can use.
+check 'Codex and Muse: each finds its own plugin' 'plugin@stable ./plugin true' \
+  "$(jq -r --slurpfile claude ../.claude-plugin/marketplace.json '.plugins | "\(.[0].source | .path + "@" + .ref) \(.[1].source.path) \(.[0].source == $claude[0].plugins[0].source)"' ../.agents/plugins/marketplace.json)"
 # After a change here Muse Code runs none of the hooks, without a word, until each user approves the plugin again.
 approved=$({ cat hooks/muse-after.sh hooks/muse-before.sh hooks/muse-failed.sh hooks/muse-session.sh; jq -cS .capabilities.hooks .muse-plugin/plugin.json; } | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)
 check 'Muse: what a user approved is as it was' 0bbcbd207963130c90c0d1b93d9e100305bec628d49438a3a594772ea5d6bd51 "$approved"
