@@ -207,7 +207,11 @@ check 'Muse: with no program one that looks like a delete is refused' 'muse plug
 printf '#!/bin/sh\nexit 1\n' >"$tmp/with-muse/$version-$os-$arch/hov-guard$exe"
 check 'Muse: a check that breaks refuses the command' 'the check itself failed exit 2' \
   "$(muse with-muse release before "$bash" | grep -o 'the check itself failed\|^exit 2' | xargs)"
-check 'Muse: the plugin names files that are there' '' "$(jq -r '.capabilities.hooks[].command[1]' plugin/.muse-plugin/plugin.json | while read -r file; do [ -f "plugin/$file" ] || echo "$file"; done)"
+check 'Muse: the plugin names files that are there' 'hooks/muse-session.sh hooks/muse-before.sh hooks/muse-after.sh hooks/muse-failed.sh' \
+  "$(jq -r '.capabilities.hooks[].command[1]' .muse-plugin/plugin.json | while read -r file; do ls "$file"; done | xargs)"
+# After a change here Muse Code runs none of the hooks, without a word, until each user approves the plugin again.
+approved=$({ cat hooks/muse-after.sh hooks/muse-before.sh hooks/muse-failed.sh hooks/muse-session.sh; jq -cS .capabilities.hooks .muse-plugin/plugin.json; } | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)
+check 'Muse: what a user approved is as it was' 0bbcbd207963130c90c0d1b93d9e100305bec628d49438a3a594772ea5d6bd51 "$approved"
 
 # VS Code's own agent, which names no data folder and runs every hook for every tool
 code() { # <share folder> <release folder> <mode> <input> [powershell]

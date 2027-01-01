@@ -14,7 +14,7 @@ A check that reads only the command an agent types sees `make clean`. This one a
 
 We made it after two losses of our own. A test script with an empty variable ran `rm -rf /home` on our main machine. Months before that, a push took a production server's block out of our Terraform files, and the pipeline deleted the server. Nobody had typed a destructive command either time. Run again in sealed containers with hov-guard, the home folder is still there and the push is refused. [How we ran them, and the scores](https://houseofvibe.ai/blog/hov-guard-vs-dcg?utm_source=github&utm_medium=repo&utm_campaign=hov-guard).
 
-It works in Claude Code, Codex, GitHub Copilot CLI, the chat of VS Code, Gemini CLI, OpenCode, Pi, Hermes Agent, Grok, Crush, Posit Assistant, omp and Antigravity CLI, in every permission mode, `bypassPermissions` included.
+It works in Claude Code, Codex, GitHub Copilot CLI, the chat of VS Code, Gemini CLI, OpenCode, Pi, Hermes Agent, Grok, Crush, Posit Assistant, Muse Code, omp and Antigravity CLI, in every permission mode, `bypassPermissions` included.
 
 [Try to break a computer](https://houseofvibe.ai/hov-guard?utm_source=github&utm_medium=repo&utm_campaign=hov-guard#try) with hov-guard on it, in your browser.
 
@@ -106,6 +106,16 @@ crush plugin install StartupBros-com/hov-guard@stable
 
 Then [add one line to its settings](#what-differs-between-the-agents), so that scripts are checked too.
 
+**Muse Code:**
+
+```bash
+muse plugins marketplace add hov-guard StartupBros-com/hov-guard#stable
+muse plugins install hov-guard@hov-guard
+muse plugins approve hov-guard
+```
+
+Until the last line, Muse Code runs none of a plugin's hooks, so nothing is checked.
+
 **omp:**
 
 ```bash
@@ -138,7 +148,7 @@ It runs on Linux, macOS and Windows, in WSL or without it. On Windows it needs [
 | | What the agent types | What a script calls |
 | --- | --- | --- |
 | Claude Code, omp, OpenCode, Pi, Crush | checked | checked, however deep the script is |
-| Codex, Copilot CLI, VS Code, Gemini CLI, Hermes Agent, Grok, Antigravity CLI | checked | checked when the script, `make` target or `package.json` script that the agent starts names `rm`, `git`, `terraform` or the like, or starts another script. A script that can't be read beforehand counts too |
+| Codex, Copilot CLI, VS Code, Gemini CLI, Hermes Agent, Grok, Muse Code, Antigravity CLI | checked | checked when the script, `make` target or `package.json` script that the agent starts names `rm`, `git`, `terraform` or the like, or starts another script. A script that can't be read beforehand counts too |
 | Posit Assistant | checked, and so is the R code it runs | not checked until you add [one line to its settings](#posit-assistant-and-scripts). From then on checked, however deep the script is |
 
 In all of them, the small files Git doesn't hold are copied and the agent is told when it lost one. In Codex it is not told about a command that went on in the background.
@@ -160,6 +170,8 @@ allow = ["Bash(make *)", "Bash(. /home/user/.grok/plugin-data/user/1f0c2d3e/hov-
 ```
 
 **Copilot CLI, Copilot in VS Code and Gemini CLI ask you as before.** The line that hov-guard puts in front of such a command there sets `PATH` and nothing else. A rule you have for the command, such as `--allow-tool 'shell(make:*)'`, goes on working, and without one you are still asked. To put a file back, Copilot CLI asks you once more, because the copies are outside your project.
+
+**Muse Code asks you as before.** There the line is `. '…/path.sh';`, and in its default mode Muse Code doesn't ask about that. With `--approval-mode untrusted` it asks about every part of a command, so about that line too. **Always allow in this workspace** ends those questions, but the rule it saves is for every file that is loaded with `.`, not only ours.
 
 **VS Code's Local agent and your own rules.** There the line is `. '…/path.sh';`. If you let such a command run without a question, for example `make`, VS Code asks again until you allow that file as well, in its `settings.json`:
 
@@ -332,7 +344,7 @@ A GitHub repository can go when you ask for it. The refusal gives your agent one
 
 The person is told at the start of the session, and so is the agent. Commands that look like a delete are then refused, and everything else runs. Each new session tries again, and so does each refused command. When that works, what the agent types is checked at once, and what a script calls from the next new session. After an update, the version you had goes on working until the new one is here.
 
-In Claude Code, a command is refused at once when the program is there but crashes. If it hangs, the command waits up to 30 seconds and is then refused. In Copilot CLI, VS Code, Gemini CLI, OpenCode, Pi, Hermes Agent, Grok, Crush and Posit Assistant a check that crashes refuses the command too. Hermes, Grok and Crush also refuse it when the check hangs, after 30 seconds at most. Codex, Copilot CLI, VS Code, Gemini CLI, Posit Assistant, omp and Antigravity CLI decide themselves what a hook that hangs means, and may run the command. OpenCode and Pi wait for it.
+In Claude Code, a command is refused at once when the program is there but crashes. If it hangs, the command waits up to 30 seconds and is then refused. In Copilot CLI, VS Code, Gemini CLI, OpenCode, Pi, Hermes Agent, Grok, Crush, Posit Assistant and Muse Code a check that crashes refuses the command too. Hermes, Grok and Crush also refuse it when the check hangs, after 30 seconds at most. Codex, Copilot CLI, VS Code, Gemini CLI, Posit Assistant, Muse Code, omp and Antigravity CLI decide themselves what a hook that hangs means, and may run the command. OpenCode and Pi wait for it.
 
 ## What it costs and keeps
 
@@ -355,6 +367,7 @@ It sends nothing about you, your files or your commands anywhere. It uses the ne
 | Grok | `grok plugin update hov-guard`; from Claude Code, with it | `grok plugin uninstall hov-guard` |
 | Crush | `crush plugin update StartupBros-com/hov-guard` | `crush plugin uninstall StartupBros-com/hov-guard` |
 | Posit Assistant | Ctrl+G, then `p` on hov-guard | Ctrl+G, then `u` on hov-guard. Take the line out of `settings.json` |
+| Muse Code | `muse plugins marketplace update hov-guard`, then `muse plugins update hov-guard` | `muse plugins remove hov-guard` |
 | omp | `omp plugin marketplace update hov-guard`, then `omp plugin upgrade hov-guard@hov-guard` | `omp plugin uninstall hov-guard@hov-guard` |
 | Antigravity CLI | the install line again | `agy plugin uninstall hov-guard` |
 

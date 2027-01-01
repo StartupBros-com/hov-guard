@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "hov-guard",
   "displayName": "hov-guard",
-  "version": "0.1.35",
+  "version": "0.1.36",
   "description": "Stops an agent from destroying what you can't get back: your home folder, a server, a database. Saves what git throws away and small files git doesn't hold, such as .env. Everyday work goes straight through.",
   "compat": {
     "source": "native",
