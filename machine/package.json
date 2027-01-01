@@ -2,6 +2,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "v86": "0.5.530"
+    "v86": "0.5.553"
   }
 }
