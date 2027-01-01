@@ -186,6 +186,7 @@ type shell struct {
 
 // way is where the cds of a shell lead.
 type way struct {
+	from     string   // where it starts
 	been     []string // each of them, if it runs
 	anywhere bool     // one goes to a folder that the command does not name, or is in a file that it loads
 }
@@ -273,7 +274,7 @@ func (d *decider) decide(req request) answer {
 			d.meantOnWindows(sh.cwd, req.Meant)
 			d.removes(running{name: "powershell", cwd: sh.cwd}, req.Removes)
 		} else {
-			went := &way{anywhere: inFunction.MatchString(req.Command)}
+			went := &way{from: req.Cwd, anywhere: inFunction.MatchString(req.Command)}
 			if d.stays {
 				sh.way = went
 			}
@@ -1627,18 +1628,10 @@ func (d *decider) move(run running, sh *shell) {
 	if went == nil || run.inside {
 		went = &way{}
 	}
-	from, been, was := run.cwd, len(went.been), went.anywhere
-	if from == "" && been > 0 {
-		from = went.been[been-1]
-	}
+	was := went.anywhere
 	went.anywhere = true // until the folder is read below
-	if run.name == "popd" || len(to) == 1 && to[0].known && to[0].text == "-" {
-		if been > 0 { // back to where the last one started
-			went.been, went.anywhere = went.been[:been-1], was
-		}
-		if run.name == "popd" {
-			return
-		}
+	if run.name == "popd" {
+		return
 	}
 	if len(to) == 1 && !run.inside {
 		if at, sure := d.freshAt(&before, run.cwd, to[0], raw); sure || sh.strict {
@@ -1663,11 +1656,17 @@ func (d *decider) move(run running, sh *shell) {
 		}
 	}
 	at := filepath.Clean(target)
-	if !filepath.IsAbs(target) {
-		at = filepath.Join(from, target)
-	}
-	if filepath.IsAbs(at) {
+	if filepath.IsAbs(target) {
 		went.been, went.anywhere = append(went.been, at), was
+	} else if run.cwd != "" {
+		went.been, went.anywhere = append(went.been, filepath.Join(run.cwd, target)), was
+	} else if len(went.been) < 16 { // from any of the folders before it
+		went.anywhere = was || went.from == ""
+		for _, from := range append([]string{went.from}, went.been...) {
+			if at := filepath.Join(from, target); filepath.IsAbs(at) {
+				went.been = append(went.been, at)
+			}
+		}
 	}
 	if ofTheRun(run.cwd, target) {
 		return
