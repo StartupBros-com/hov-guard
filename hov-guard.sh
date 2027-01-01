@@ -32,9 +32,8 @@ cat >"$at/hooks/run.sh.$$" <<'END_OF_FILE' && mv -f "$at/hooks/run.sh.$$" "$at/h
 # A second word names the agent, for the ones that do not run the hooks of Claude Code, or the
 # PowerShell tool.
 case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
-  # Some agents run the hooks of a plugin that is installed in another one, and name no data folder:
-  # VS Code's own agent and Cursor. VS Code runs every hook for every tool, so what is not for
-  # this one goes.
+  # VS Code's own agent runs the hooks of a plugin that is installed in Copilot CLI, and names no
+  # data folder. It runs every hook for every tool, so what is not for this one goes.
   export CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
   if [ "$1" = --hook ]; then
     input=$(cat)
@@ -238,11 +237,11 @@ printf '%s' "$input" | "$program" "$mode"
 END_OF_FILE
 cat >"$at/hooks/programs.sha256.$$" <<'END_OF_FILE' && mv -f "$at/hooks/programs.sha256.$$" "$at/hooks/programs.sha256" || return 1
 # Built by release/build.sh. CI builds them again before it publishes them.
-80ab4a9ad901fac644f57a343fd8fd8b5f858f972dcd6048f3acaa22a5b3479a  hov-guard-darwin-amd64
-b16fe572d999fefd53a41f4b4b676c9257293d6b35a388db4697c29dfa2831d0  hov-guard-darwin-arm64
-cbd3f7d37e410af77b9db92f3a845c4d7c2b8bc2b10e396a38c43e5463c5a127  hov-guard-linux-amd64
-174f3ad2db03007eba84f9a99603df8bffd2e7dd415d9260b772598ee19f8522  hov-guard-linux-arm64
-e07a927c390574f14c19c7d4060ade5b6623233bfdfa003d2ebe137b7bd48ffd  hov-guard-windows-amd64
+b8acdcfbbc791fc49dec24f1844d18f59e3c07dcfbeb46b60aa9a6f9e745bddf  hov-guard-darwin-amd64
+7d4ed25a475d425a121410d4588f895e50636b2c2883b55e5bbe474e95d0e4db  hov-guard-darwin-arm64
+3ebbed1056da1756e1b93b1181417435c4dcc45ff01ed8f52b309bbc1de5e5e9  hov-guard-linux-amd64
+7e8c2c26e94089a2e6fd491460beaaf9e5ee3323d4cda6ee2cd90221619bd61e  hov-guard-linux-arm64
+6acc710fd7c89396966ecb008f77777cd5ca1ca168fe964f0da5aa44589e8577  hov-guard-windows-amd64
 END_OF_FILE
 cat >"$at/VERSION.$$" <<'END_OF_FILE' && mv -f "$at/VERSION.$$" "$at/VERSION" || return 1
 0.1.34

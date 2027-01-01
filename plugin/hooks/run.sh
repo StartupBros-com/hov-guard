@@ -6,9 +6,8 @@
 # A second word names the agent, for the ones that do not run the hooks of Claude Code, or the
 # PowerShell tool.
 case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
-  # Some agents run the hooks of a plugin that is installed in another one, and name no data folder:
-  # VS Code's own agent and Cursor. VS Code runs every hook for every tool, so what is not for
-  # this one goes.
+  # VS Code's own agent runs the hooks of a plugin that is installed in Copilot CLI, and names no
+  # data folder. It runs every hook for every tool, so what is not for this one goes.
   export CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
   if [ "$1" = --hook ]; then
     input=$(cat)

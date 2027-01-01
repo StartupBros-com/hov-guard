@@ -332,7 +332,7 @@ func TestVSCode(t *testing.T) {
 	scripts(t, repo)
 	code, project := "HOV_GUARD_AGENT=vscode", repo
 	send := func(mode, name, tool string, input map[string]any, response string) string {
-		return p.in(mode, map[string]any{"hook_event_name": name, "session_id": "s-1", "cwd": project, "tool_name": tool, "tool_input": input, "tool_response": response}, code)
+		return p.in(mode, map[string]any{"hook_event_name": name, "session_id": "s-1", "cwd": project, "tool_name": tool, "tool_input": input, "tool_response": response, "tool_use_id": fmt.Sprint(input["command"])}, code)
 	}
 	before := func(command string, more ...string) string {
 		input := map[string]any{"command": command, "explanation": "tidy", "mode": "sync"}
@@ -369,43 +369,97 @@ func TestVSCode(t *testing.T) {
 
 	// The folder that the terminal is in.
 	project = "/"
-	const wipe = "rm -rf usr"
-	if got := before(wipe); !denied(got) {
-		t.Errorf("%s in the project: %s", wipe, got)
+	const wipe = "rsync -a --delete /var/empty/ ./usr/" // no rm, which would look for itself
+	ran := func(command, response string) {
+		before(command)
+		after(command, response)
 	}
-	before("cd dev")
-	if got := before(wipe); !denied(got) {
-		t.Errorf("%s after a cd that never ran: %s", wipe, got)
+	const top = "/" // where the folder ./usr is one that must stay
+	at := func(folder, when string) {
+		t.Helper()
+		if got := before(wipe); denied(got) != (folder == top) {
+			t.Errorf("%s, %s: %s", wipe, when, got)
+		}
 	}
+	at(top, "in the project")
 	before("cd dev")
-	after("cd dev", "")
+	at(top, "after a cd that never ran")
+	before("cd dev")
+	after("cd /", "")
+	at(top, "after another command than the one that was read")
+	ran("cd dev", "")
+	at("/dev", "after cd dev")
 	if got := before(wipe, "mode", "async"); !denied(got) { // which gets a terminal of its own
 		t.Errorf("%s in the background: %s", wipe, got)
 	}
-	if got := before(wipe); denied(got) {
-		t.Errorf("%s in dev: %s", wipe, got)
+	ran("cat notes.txt", "a\nCommand is now running in terminal with ID=0, was moved to the background using the ID 0")
+	at("/dev", "after a text that says what VS Code says")
+	if got := before("rm -rf usr"); denied(got) || !strings.Contains(got, "path.sh") { // it can be a new terminal all the same
+		t.Errorf("rm -rf usr in /dev: %s", got)
 	}
-	before("cd ..")
-	after("cd ..", "")
-	if got := before(wipe); !denied(got) {
-		t.Errorf("%s back in the project: %s", wipe, got)
+	if got := before("git status"); got != "" { // which VS Code runs without a question
+		t.Errorf("git status in /dev: %s", got)
 	}
-	before(`cd "$(cat where)"`)
-	after(`cd "$(cat where)"`, "")
-	if got := before("rm -rf dist"); !strings.Contains(got, "path.sh") {
-		t.Errorf("rm -rf dist in a folder that is not known: %s", got)
-	}
-	for _, said := range []string{"Command is now running in terminal with ID=0", "Note: This terminal execution was moved to the background using the ID 0\n", "one\nexit\n\nCommand exited with code 3"} {
-		before("cd /dev")
-		after("cd /dev", "")
-		if got := before("rm -rf usr"); denied(got) || !strings.Contains(got, "path.sh") { // it could be a new terminal all the same
-			t.Errorf("%s in /dev: %s", wipe, got)
+	files := t.TempDir()
+	out, sets, moves := filepath.Join(files, "out"), filepath.Join(files, "sets.sh"), filepath.Join(files, "moves.sh")
+	for path, text := range map[string]string{sets: "export A=1 # cd-rom\n", moves: "cd /\n"} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		before("sleep 99")
-		after("sleep 99", said)
-		if got := before(wipe); !denied(got) {
-			t.Errorf("%s in a new terminal: %s", wipe, got)
-		}
+	}
+	for command, folder := range map[string]string{
+		"test -d nope && cd nope":   "/dev", // it is not there
+		"false && ls":               "/dev",
+		"pushd / && popd":           "/dev",
+		"cd / && cd -":              "/dev",
+		". " + sets:                 "/dev",
+		"test -d shm && cd shm":     "/dev/shm",
+		"cd / ; cd dev":             "/dev",
+		`(cd "$X" && ls); (cd /)`:   "/dev", // these end with their own shell
+		"sh -c 'cd /'":              "/dev",
+		`x=$(cd / && pwd)`:          "/dev",
+		`eval "cd shm"`:             "/dev/shm",
+		`for a in x; do cd /; done`: top,
+		"cd /":                      top,
+		"cd ..":                     top,
+		// It can be there, and nobody is told.
+		"make && cd ..":      top,
+		"cd -":               top,
+		"cd -; cd usr":       top,
+		`cd "$(cat where)"`:  top,
+		". " + moves:         top,
+		"popd; echo; ls /":   top,
+		"cd .. && make && l": top,
+	} {
+		ran("cd /dev", "")
+		ran(command, "")
+		at(folder, "after "+command)
+	}
+	ran("cd /", "")
+	ran("make && cd dev", "") // the same from the other side: the make can have failed
+	at(top, "after a cd that hangs on another command")
+	if got := before(wipe); !strings.Contains(got, "one of these folders") || !strings.Contains(got, "/dev, /") {
+		t.Errorf("no word on the folders: %s", got)
+	}
+	ran("cd shm", "")
+	ran("cd ..", "")
+	at(top, "after more of them")
+	ran("cd /dev && ls", "")
+	at("/dev", "after a cd to a full path")
+	ran("cd /", "")
+	before("mkdir -p " + out + " && cd " + out)
+	if err := os.Mkdir(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	after("mkdir -p "+out+" && cd "+out, "")
+	at(out, "in a new folder")
+	const id = "0b9f3c52-7d1e-4c55-9a11-2f6c1f0e8d77"
+	for _, said := range []string{"Command is now running in terminal with ID=" + id, "\n\nNote: This terminal execution was moved to the background using the ID " + id + ". More",
+		"Note: The tool simplified the command to `x`, and that command is now running in terminal with ID=" + id, "one\nexit\n\nCommand exited with code 3"} {
+		ran("cd /dev", "")
+		at("/dev", "before "+said)
+		ran("sleep 99", said)
+		at(top, "after "+said)
 	}
 	project = repo
 
