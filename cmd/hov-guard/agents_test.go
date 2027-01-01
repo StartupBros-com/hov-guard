@@ -624,6 +624,85 @@ func TestPosit(t *testing.T) {
 	}
 }
 
+// Both ways of putting a line in front end here, the one of Windows too.
+func TestChangedCommandAnswersForNobody(t *testing.T) {
+	in := map[string]any{"command": "x"}
+	for agent, want := range map[string]string{muse: "allow", vscode: "", copilot: "", grok: "", "": ""} {
+		if got := (event{Host: agent}).changed(in); got.Decision != want || got.Input == nil {
+			t.Errorf("%q: %+v", agent, got)
+		}
+	}
+}
+
+func TestMuse(t *testing.T) {
+	p, repo := install(t), someRepository(t)
+	scripts(t, repo)
+	muse := "HOV_GUARD_AGENT=muse"
+	event := func(name, tool string, input map[string]any, response string) map[string]any {
+		ev := map[string]any{"hook_event_name": name, "session_id": "s-1", "cwd": repo, "permission_mode": "default", "tool_name": tool, "tool_input": input, "tool_use_id": "call-1"}
+		if response != "" {
+			ev["tool_response"] = response // JSON in a string
+		}
+		return ev
+	}
+	run := func(command, folder string) map[string]any {
+		return event("PreToolUse", "bash", map[string]any{"command": command, "description": "tidy", "workdir": folder, "yield_time_ms": 1000}, "")
+	}
+	if got := p.in("--session-start", map[string]any{"hook_event_name": "SessionStart", "session_id": "s-1", "cwd": repo, "source": "startup"}, muse); got != "" {
+		t.Errorf("session start: %q", got)
+	}
+	for command, folder := range map[string]string{"terraform destroy": repo, "rm -rf ../usr": "/dev"} { // one command can run in a folder of its own
+		if got := p.in("--hook", run(command, folder), muse); said(t, got, "hookSpecificOutput", "permissionDecision") != "deny" {
+			t.Errorf("%s in %s: %s", command, folder, got)
+		}
+	}
+	if got := p.in("--hook", run("ls -la", repo), muse); got != "" {
+		t.Errorf("ls: %q", got)
+	}
+	if !host.Windows {
+		const typed = "sh clean.sh x & sh clean.sh y"
+		got := p.in("--hook", run(typed, repo), muse)
+		if said(t, got, "hookSpecificOutput", "permissionDecision") != "allow" { // it takes no changed command without, and asks the user all the same
+			t.Errorf("a script: %s", got)
+		}
+		first, ok := strings.CutSuffix(said(t, got, "hookSpecificOutput", "updatedInput", "command"), "; "+typed)
+		if !ok || !strings.HasPrefix(first, ". ") { // a part that changes a variable is one more question
+			t.Errorf("before a script: %q", first)
+		}
+		p.reaches(first+"\n"+typed, typed)
+		if said(t, got, "hookSpecificOutput", "updatedInput", "workdir") != repo || !strings.Contains(got, `"yield_time_ms":1000`) { // it takes the whole input from here
+			t.Errorf("the rest of the input: %s", got)
+		}
+	}
+
+	p.in("--hook", run("rm .env", repo), muse)
+	if err := os.Remove(filepath.Join(repo, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	got := p.in("--hook", event("PostToolUse", "bash", map[string]any{"command": "rm .env", "workdir": repo}, `{"exit_code":0,"terminal_status":"completed","output":""}`), muse)
+	if told := said(t, got, "hookSpecificOutput", "additionalContext"); !strings.Contains(told, ".env") {
+		t.Errorf("after rm .env: %q", got)
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "plan.md"), []byte("first this\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.in("--hook", event("PostToolUse", "write_file", map[string]any{"path": "plan.md", "content": "first this\n"}, `{"status":"created"}`), muse)
+	if copies, _ := filepath.Glob(filepath.Join(p.data, "copies/*", filepath.Base(repo)+"-*", "files", "plan.md")); len(copies) != 1 {
+		t.Errorf("copies of a file it wrote: %q", copies)
+	}
+	for response, goes := range map[string]bool{`{"execution_state":"background_running"}`: true, `{"terminal_status":"completed"}`: false} {
+		t.Setenv("HOV_GUARD_AGENT", "muse")
+		text, err := json.Marshal(event("PostToolUse", "bash", map[string]any{"command": "x"}, response))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ev, err := readEvent(strings.NewReader(string(text))); err != nil || ev.Input.Goes != goes {
+			t.Errorf("%s: goes on %v, %v", response, ev.Input.Goes, err)
+		}
+	}
+}
+
 func TestCopilotInBackground(t *testing.T) {
 	t.Setenv("CLAUDE_PLUGIN_DATA", "/data")
 	t.Setenv("COPILOT_PLUGIN_DATA", "/data")

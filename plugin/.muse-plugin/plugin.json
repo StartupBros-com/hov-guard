@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "name": "hov-guard",
+  "displayName": "hov-guard",
+  "version": "0.1.36",
+  "description": "Stops an agent from destroying what you can't get back: your home folder, a server, a database. Saves what git throws away and small files git doesn't hold, such as .env. Everyday work goes straight through.",
+  "compat": {
+    "source": "native",
+    "manifestDir": ".muse-plugin"
+  },
+  "capabilities": {
+    "skills": [],
+    "commands": [],
+    "hooks": [
+      {
+        "id": "session",
+        "event": "SessionStart",
+        "command": [
+          "sh",
+          "hooks/muse-session.sh"
+        ],
+        "timeoutMs": 60000
+      },
+      {
+        "id": "before",
+        "event": "PreToolUse",
+        "command": [
+          "sh",
+          "hooks/muse-before.sh"
+        ],
+        "timeoutMs": 30000
+      },
+      {
+        "id": "after",
+        "event": "PostToolUse",
+        "command": [
+          "sh",
+          "hooks/muse-after.sh"
+        ],
+        "timeoutMs": 30000
+      },
+      {
+        "id": "failed",
+        "event": "PostToolUseFailure",
+        "command": [
+          "sh",
+          "hooks/muse-failed.sh"
+        ],
+        "timeoutMs": 30000
+      }
+    ],
+    "mcpServers": [],
+    "reminders": []
+  }
+}

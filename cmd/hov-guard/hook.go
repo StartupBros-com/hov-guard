@@ -321,7 +321,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 	ev.approved = ev.Host == agy && a.Rule == "" && !d.missing.Load() && !d.blind.Load() && approves() // it was read, all of it
 	if in := ev.withStandIns(calls, saves); in != nil {
 		ev.copies(io.Discard)
-		r := reply{Input: in} // and no word on whether it may run
+		r := ev.changed(in)
 		if !ev.unasked() {
 			r.Context = "hov-guard put a line in front of this command, because it can delete something that only shows when it runs. The line has hov-guard look at each folder first. " +
 				"If the command is refused now, a rule for this exact command does not cover that line: tell the user, who can allow it or run it in a terminal."
@@ -338,7 +338,17 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 	if slices.Contains([]string{codex, agy, "omp"}, ev.Host) {
 		return ev.answer(out, reply{Decision: "allow", Input: map[string]any{"command": with}})
 	}
-	return ev.answer(out, reply{Input: ev.whole(with)}) // an "allow" would answer for the user
+	return ev.answer(out, ev.changed(ev.whole(with)))
+}
+
+// changed hands the command back with our line in front, and no word on whether it may run: an
+// "allow" would answer for the user. Not so in Muse Code, which still asks, and takes no changed
+// command without one.
+func (ev event) changed(in map[string]any) reply {
+	if ev.Host == muse {
+		return reply{Decision: "allow", Input: in}
+	}
+	return reply{Input: in}
 }
 
 // Each session has a folder of links under the names of the programs this one stands in

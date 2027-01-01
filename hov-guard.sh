@@ -3,7 +3,7 @@
 hov_guard() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard" system machine had=
   local at="$data/crush"
-  local version=0.1.35
+  local version=0.1.36
   [ ! -r "$at/VERSION" ] || read -r had <"$at/VERSION"
   if [ "$had" != "$version" ]; then
     mkdir -p "$at/hooks" && unpack "$at" || {
@@ -70,13 +70,14 @@ if [ "${2-}" = agy ]; then
   fi
   exit 0
 fi
-case ${2-} in gemini | crush | vscode) # which name no data folder either
+case ${2-} in gemini | crush | vscode | muse) # which name no data folder either, but for Muse Code
   unset PLUGIN_DATA COPILOT_PLUGIN_DATA GROK_PLUGIN_DATA
-  export HOV_GUARD_AGENT="$2" CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
+  [ "$2" = muse ] || export CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
+  export HOV_GUARD_AGENT="$2"
   [ "$1" = --hook ] || exec sh "$0" "$1"
   ;;
 esac
-case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vscode | --hook:posit)
+case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vscode | --hook:posit | --hook:muse)
   # A failure of this hook does not block, as it does for Bash in Claude Code: on Windows without
   # Git Bash it can never start, and Gemini CLI lets the command through. Where it does start, a
   # check that breaks or hangs says no itself.
@@ -86,6 +87,7 @@ case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vs
     crush) off='crush plugin uninstall StartupBros-com/hov-guard' ;;
     vscode) off=$vscode ;;
     posit) off=$posit ;;
+    muse) off='muse plugins disable hov-guard' ;;
   esac
   [ ! -x /usr/bin/timeout ] || limit='/usr/bin/timeout 25' # hooks.json gives up after 30
   code=0
@@ -134,7 +136,7 @@ older() { # the program an earlier version of the plugin left here
     [ ! -x "$earlier" ] || found=$earlier
   done
   [ -n "$found" ] || return 1
-  case $agent in gemini | grok | crush | vscode | posit) # one from before it knew this agent lets everything through
+  case $agent in gemini | grok | crush | vscode | posit | muse) # one from before it knew this agent lets everything through
     "$found" --knows "$agent" </dev/null >/dev/null 2>&1 || return 1 ;;
   esac
   program=$found
@@ -168,6 +170,7 @@ case $agent in
     ;;
   gemini) off=$off'gemini extensions disable hov-guard' ;;
   hermes) off=$off'hermes plugins disable hov-guard' ;;
+  muse) off=$off'muse plugins disable hov-guard' ;;
   omp) off=$off"omp plugin uninstall hov-guard@$market" ;;
   opencode) off="${off}take hov-guard out of the plugin list in ~/.config/opencode/opencode.json" ;;
   vscode) off=$off$vscode ;;
@@ -247,14 +250,14 @@ printf '%s' "$input" | "$program" "$mode"
 END_OF_FILE
 cat >"$at/hooks/programs.sha256.$$" <<'END_OF_FILE' && mv -f "$at/hooks/programs.sha256.$$" "$at/hooks/programs.sha256" || return 1
 # Built by release/build.sh. CI builds them again before it publishes them.
-5475798f796e6835889a2678a3d1fbdf9930746a48b880bebc793850fb69c5c7  hov-guard-darwin-amd64
-5eeb8977cf8a66e5a31c2fe1d8216a723ff47bd7f611750ad73275e0b89ef0de  hov-guard-darwin-arm64
-c973880542ae4b575cb50b12d314ad0614dc9f2ce62755c41bc514fafcd824d1  hov-guard-linux-amd64
-a1130b6bea8715ea16887f7ab0a1f8151af57a1ab714679db3d86d3cd0c6374b  hov-guard-linux-arm64
-4367b7f4910da008006b29ca2a32b98a3fa1c08c6cc990d3a4e81320530e38e8  hov-guard-windows-amd64
+a61e14b6873e5feac11d3dd59df831c82bc3031927772019e1cd5f27639509c3  hov-guard-darwin-amd64
+58a1b3c31d51c72d2f0f7d77218ab4ac1ba3151e6eabc03c6b7afaec95cad28d  hov-guard-darwin-arm64
+3b74c4c7888daad6fe1b65b113749e2bf9fa4e979c209af49c1322e056d0ec19  hov-guard-linux-amd64
+38d91834625519a6ffd803757bd55ddee5cefe545a9e9ab21dfbd20aaee5799e  hov-guard-linux-arm64
+3c725fc2d324c685a7ac8a4e9603d332ec0745c35bf17826b8a094bcf84758ca  hov-guard-windows-amd64
 END_OF_FILE
 cat >"$at/VERSION.$$" <<'END_OF_FILE' && mv -f "$at/VERSION.$$" "$at/VERSION" || return 1
-0.1.35
+0.1.36
 END_OF_FILE
 }
 hov_guard

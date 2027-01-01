@@ -1,0 +1,21 @@
+{
+  "name": "hov-guard",
+  "plugins": [
+    {
+      "name": "hov-guard",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/StartupBros-com/hov-guard.git",
+        "path": "plugin",
+        "ref": "stable"
+      }
+    },
+    {
+      "name": "hov-guard",
+      "source": {
+        "source": "local",
+        "path": "./plugin"
+      }
+    }
+  ]
+}
