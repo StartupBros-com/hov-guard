@@ -34,7 +34,7 @@ cat >"$at/hooks/run.sh.$$" <<'END_OF_FILE' && mv -f "$at/hooks/run.sh.$$" "$at/h
 if [ "${2-}" = posit ]; then
   # Posit Assistant leaves out a hook with a field it does not know (onFailure), so it has its own.
   # What another agent runs here is not for it.
-  case ${CLAUDE_PLUGIN_DATA-} in *[/\\].posit[/\\]*) ;; *) exit 0 ;; esac
+  case ${CLAUDE_PLUGIN_DATA-} in *[/\\].posit[/\\]*) ;; *) cat >/dev/null; exit 0 ;; esac
 fi
 case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
   # VS Code's own agent runs the hooks of a plugin that is installed in Copilot CLI, and names no
@@ -211,7 +211,7 @@ fetch() { # seconds it may take
 deletes() { # what the agent typed looks like a delete; its words about the command are not read
   typed=${input#*'"tool_input"'}
   printf '%s' "${typed#*'"CommandLine"'}" | sed -E 's/"(description|explanation|goal)": *"(\\.|[^"\\])*"//g' |
-    grep -Eiq '(^|[^a-z0-9_]|\\[nrt])(rm|dd|mkfs[a-z0-9.]*|[sc]?fdisk|sgdisk|parted|blkdiscard|deletion|pg_dropcluster|no-backup|shred|wipefs|truncate|rmtree|rmsync|[lpv][gv]remove|(delete|destroy|drop|purge|prune|remove|reset|clean|terminate|uninstall|flush)[a-z]*|down|rb|push|checkout|restore|(terraform|tofu|pulumi)[^;&|]* (apply|up)|repo edit|(rmdir|rd|del|erase) [^;&|]*/[sq]|(rmdir|rd|del|erase|ri) ([^;&|]* )?-r[a-z]*|(clear|format|initialize)-(disk|volume)|diskpart)([^a-z0-9_]|$)|>[^;&|]*(\.ssh/|/dev/([shv]d|xvd|nvme|disk|mapper))'
+    grep -Eiq '(^|[^a-z0-9_]|\\[nrt])(rm|dd|mkfs[a-z0-9.]*|[sc]?fdisk|sgdisk|parted|blkdiscard|deletion|pg_dropcluster|no-backup|shred|wipefs|truncate|rmtree|rmsync|unlink|dir_delete|[lpv][gv]remove|(delete|destroy|drop|purge|prune|remove|reset|clean|terminate|uninstall|flush)[a-z]*|down|rb|push|checkout|restore|(terraform|tofu|pulumi)[^;&|]* (apply|up)|repo edit|(rmdir|rd|del|erase) [^;&|]*/[sq]|(rmdir|rd|del|erase|ri) ([^;&|]* )?-r[a-z]*|(clear|format|initialize)-(disk|volume)|diskpart)([^a-z0-9_]|$)|>[^;&|]*(\.ssh/|/dev/([shv]d|xvd|nvme|disk|mapper))'
 }
 
 arrives() { # the program, which the start of this session is downloading: not every agent waits for that
@@ -247,11 +247,11 @@ printf '%s' "$input" | "$program" "$mode"
 END_OF_FILE
 cat >"$at/hooks/programs.sha256.$$" <<'END_OF_FILE' && mv -f "$at/hooks/programs.sha256.$$" "$at/hooks/programs.sha256" || return 1
 # Built by release/build.sh. CI builds them again before it publishes them.
-248964fd133e88fed441035afb9043be36acb5dd3ef91b1e76b35506559409b2  hov-guard-darwin-amd64
-fcbbfa83def466d31c3e3c4a5f1c3be51ffaea2b76000573755284f2594b7436  hov-guard-darwin-arm64
-93ff402fd3f8fb5d8155b5fb1447eff37af6e0bf1ce0de0bbb67dbe2bf060f61  hov-guard-linux-amd64
-7b9d03d68f833ff4888222bd22e40805e3a6934124209362f888e596e5b4efab  hov-guard-linux-arm64
-2f29acfd17bcfa49e3c0ea1357ea5cec2c7b27f170ea570369e2a3cebf53e8f0  hov-guard-windows-amd64
+5475798f796e6835889a2678a3d1fbdf9930746a48b880bebc793850fb69c5c7  hov-guard-darwin-amd64
+5eeb8977cf8a66e5a31c2fe1d8216a723ff47bd7f611750ad73275e0b89ef0de  hov-guard-darwin-arm64
+c973880542ae4b575cb50b12d314ad0614dc9f2ce62755c41bc514fafcd824d1  hov-guard-linux-amd64
+a1130b6bea8715ea16887f7ab0a1f8151af57a1ab714679db3d86d3cd0c6374b  hov-guard-linux-arm64
+4367b7f4910da008006b29ca2a32b98a3fa1c08c6cc990d3a4e81320530e38e8  hov-guard-windows-amd64
 END_OF_FILE
 cat >"$at/VERSION.$$" <<'END_OF_FILE' && mv -f "$at/VERSION.$$" "$at/VERSION" || return 1
 0.1.35
