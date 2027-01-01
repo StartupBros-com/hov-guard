@@ -237,6 +237,17 @@ printf '#!/bin/sh\nexit 1\n' >"$tmp/with-code/hov-guard/$version-$os-$arch/hov-g
 check 'VS Code: a check that breaks refuses the command' 'the check itself failed exit 2' \
   "$(code with-code release --hook "$(terminal ls)" | grep -o 'the check itself failed\|^exit 2' | xargs)"
 
+# Reasonix, which runs the hooks of Claude Code and names the plugin's folder a second time
+reasonix() { REASONIX_PLUGIN_ROOT=/a CLAUDE_PLUGIN_ROOT=/a code "$@"; }
+check 'Reasonix: its first session downloads the program' $'--session-start: {}\nexit 0' "$(reasonix with-reasonix release --session-start '{}')"
+check 'Reasonix: a command is checked' "--hook: $(typed ls)"$'\nexit 0' "$(reasonix with-reasonix empty --hook "$(typed ls)")"
+check 'Reasonix: after a command too' $'--hook: {"a":6}\nexit 0' "$(reasonix with-reasonix empty --after '{"a":6}')"
+check 'Reasonix: with no program one that looks like a delete is refused' 'reasonix plugin disable hov-guard exit 2' \
+  "$(reasonix no-reasonix empty --hook "$(typed 'rm -rf x')" | tee "$tmp/refusal" | grep -o 'reasonix plugin disable hov-guard') $(tail -n 1 "$tmp/refusal")"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/with-reasonix/hov-guard/$version-$os-$arch/hov-guard$exe"
+check 'Reasonix: a check that breaks refuses the command' 'the check itself failed exit 2' \
+  "$(reasonix with-reasonix release --hook "$(typed ls)" | grep -o 'the check itself failed\|^exit 2' | xargs)"
+
 # Crush, which runs hov-guard.sh when it starts and gives it a command, hook
 crush() { # <share folder>: the hooks it is given and the PATH it is left with
   (

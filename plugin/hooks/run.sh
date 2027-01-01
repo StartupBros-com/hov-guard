@@ -10,6 +10,12 @@ if [ "${2-}" = posit ]; then
   # What another agent runs here is not for it.
   case ${CLAUDE_PLUGIN_DATA-} in *[/\\].posit[/\\]*) ;; *) cat >/dev/null; exit 0 ;; esac
 fi
+# Reasonix runs the hooks of Claude Code and names no data folder. One that is set comes from an
+# agent that it was started in.
+if [ -n "${REASONIX_PLUGIN_ROOT-}" ] && [ "$REASONIX_PLUGIN_ROOT" = "${CLAUDE_PLUGIN_ROOT-}" ]; then
+  unset REASONIX_PLUGIN_ROOT # or this script, which starts itself below, would end up here each time
+  set -- "$1" reasonix
+fi
 case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
   # VS Code's own agent runs the hooks of a plugin that is installed in Copilot CLI, and names no
   # data folder. It runs every hook for every tool, so what is not for this one goes.
@@ -44,14 +50,14 @@ if [ "${2-}" = agy ]; then
   fi
   exit 0
 fi
-case ${2-} in gemini | crush | vscode | muse) # which name no data folder either, but for Muse Code
+case ${2-} in gemini | crush | vscode | muse | reasonix) # which name no data folder either, but for Muse Code
   unset PLUGIN_DATA COPILOT_PLUGIN_DATA GROK_PLUGIN_DATA
   [ "$2" = muse ] || export CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
   export HOV_GUARD_AGENT="$2"
   [ "$1" = --hook ] || exec sh "$0" "$1"
   ;;
 esac
-case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vscode | --hook:posit | --hook:muse)
+case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vscode | --hook:posit | --hook:muse | --hook:reasonix)
   # A failure of this hook does not block, as it does for Bash in Claude Code: on Windows without
   # Git Bash it can never start, and Gemini CLI lets the command through. Where it does start, a
   # check that breaks or hangs says no itself.
@@ -62,6 +68,7 @@ case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vs
     vscode) off=$vscode ;;
     posit) off=$posit ;;
     muse) off='muse plugins disable hov-guard' ;;
+    reasonix) off='reasonix plugin disable hov-guard' ;;
   esac
   [ ! -x /usr/bin/timeout ] || limit='/usr/bin/timeout 25' # hooks.json gives up after 30
   code=0
@@ -110,7 +117,7 @@ older() { # the program an earlier version of the plugin left here
     [ ! -x "$earlier" ] || found=$earlier
   done
   [ -n "$found" ] || return 1
-  case $agent in gemini | grok | crush | vscode | posit | muse) # one from before it knew this agent lets everything through
+  case $agent in gemini | grok | crush | vscode | posit | muse | reasonix) # one from before it knew this agent lets everything through
     "$found" --knows "$agent" </dev/null >/dev/null 2>&1 || return 1 ;;
   esac
   program=$found
@@ -149,6 +156,7 @@ case $agent in
   opencode) off="${off}take hov-guard out of the plugin list in ~/.config/opencode/opencode.json" ;;
   vscode) off=$off$vscode ;;
   posit) off=$off$posit ;;
+  reasonix) off=$off'reasonix plugin disable hov-guard' ;;
   pi) off=$off'pi remove git:github.com/StartupBros-com/hov-guard@stable' ;;
   *) off=$off"claude plugin disable hov-guard@$market" ;;
 esac

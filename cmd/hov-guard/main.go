@@ -254,7 +254,7 @@ func main() {
 		case "--refuse":
 			answer = func() error { return hookFor(os.Stdin, os.Stdout, true) }
 		case "--session-start":
-			answer = func() error { return startSession(os.Stdin) }
+			answer = func() error { return startSession(os.Stdin, os.Stdout) }
 		case "--keep":
 			answer = func() error { return keepOnly(os.Stdin, os.Stdout) }
 		}

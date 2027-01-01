@@ -3,7 +3,7 @@
 hov_guard() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard" system machine had=
   local at="$data/crush"
-  local version=0.1.36
+  local version=0.1.37
   [ ! -r "$at/VERSION" ] || read -r had <"$at/VERSION"
   if [ "$had" != "$version" ]; then
     mkdir -p "$at/hooks" && unpack "$at" || {
@@ -35,6 +35,12 @@ if [ "${2-}" = posit ]; then
   # Posit Assistant leaves out a hook with a field it does not know (onFailure), so it has its own.
   # What another agent runs here is not for it.
   case ${CLAUDE_PLUGIN_DATA-} in *[/\\].posit[/\\]*) ;; *) cat >/dev/null; exit 0 ;; esac
+fi
+# Reasonix runs the hooks of Claude Code and names no data folder. One that is set comes from an
+# agent that it was started in.
+if [ -n "${REASONIX_PLUGIN_ROOT-}" ] && [ "$REASONIX_PLUGIN_ROOT" = "${CLAUDE_PLUGIN_ROOT-}" ]; then
+  unset REASONIX_PLUGIN_ROOT # or this script, which starts itself below, would end up here each time
+  set -- "$1" reasonix
 fi
 case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
   # VS Code's own agent runs the hooks of a plugin that is installed in Copilot CLI, and names no
@@ -70,14 +76,14 @@ if [ "${2-}" = agy ]; then
   fi
   exit 0
 fi
-case ${2-} in gemini | crush | vscode | muse) # which name no data folder either, but for Muse Code
+case ${2-} in gemini | crush | vscode | muse | reasonix) # which name no data folder either, but for Muse Code
   unset PLUGIN_DATA COPILOT_PLUGIN_DATA GROK_PLUGIN_DATA
   [ "$2" = muse ] || export CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
   export HOV_GUARD_AGENT="$2"
   [ "$1" = --hook ] || exec sh "$0" "$1"
   ;;
 esac
-case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vscode | --hook:posit | --hook:muse)
+case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vscode | --hook:posit | --hook:muse | --hook:reasonix)
   # A failure of this hook does not block, as it does for Bash in Claude Code: on Windows without
   # Git Bash it can never start, and Gemini CLI lets the command through. Where it does start, a
   # check that breaks or hangs says no itself.
@@ -88,6 +94,7 @@ case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vs
     vscode) off=$vscode ;;
     posit) off=$posit ;;
     muse) off='muse plugins disable hov-guard' ;;
+    reasonix) off='reasonix plugin disable hov-guard' ;;
   esac
   [ ! -x /usr/bin/timeout ] || limit='/usr/bin/timeout 25' # hooks.json gives up after 30
   code=0
@@ -136,7 +143,7 @@ older() { # the program an earlier version of the plugin left here
     [ ! -x "$earlier" ] || found=$earlier
   done
   [ -n "$found" ] || return 1
-  case $agent in gemini | grok | crush | vscode | posit | muse) # one from before it knew this agent lets everything through
+  case $agent in gemini | grok | crush | vscode | posit | muse | reasonix) # one from before it knew this agent lets everything through
     "$found" --knows "$agent" </dev/null >/dev/null 2>&1 || return 1 ;;
   esac
   program=$found
@@ -175,6 +182,7 @@ case $agent in
   opencode) off="${off}take hov-guard out of the plugin list in ~/.config/opencode/opencode.json" ;;
   vscode) off=$off$vscode ;;
   posit) off=$off$posit ;;
+  reasonix) off=$off'reasonix plugin disable hov-guard' ;;
   pi) off=$off'pi remove git:github.com/StartupBros-com/hov-guard@stable' ;;
   *) off=$off"claude plugin disable hov-guard@$market" ;;
 esac
@@ -250,14 +258,14 @@ printf '%s' "$input" | "$program" "$mode"
 END_OF_FILE
 cat >"$at/hooks/programs.sha256.$$" <<'END_OF_FILE' && mv -f "$at/hooks/programs.sha256.$$" "$at/hooks/programs.sha256" || return 1
 # Built by release/build.sh. CI builds them again before it publishes them.
-a61e14b6873e5feac11d3dd59df831c82bc3031927772019e1cd5f27639509c3  hov-guard-darwin-amd64
-58a1b3c31d51c72d2f0f7d77218ab4ac1ba3151e6eabc03c6b7afaec95cad28d  hov-guard-darwin-arm64
-3b74c4c7888daad6fe1b65b113749e2bf9fa4e979c209af49c1322e056d0ec19  hov-guard-linux-amd64
-38d91834625519a6ffd803757bd55ddee5cefe545a9e9ab21dfbd20aaee5799e  hov-guard-linux-arm64
-3c725fc2d324c685a7ac8a4e9603d332ec0745c35bf17826b8a094bcf84758ca  hov-guard-windows-amd64
+6ea454397062a1fde3b7bb49881afc4f025c36f0b3c71a567c1d2b0606fe79b0  hov-guard-darwin-amd64
+ce82a654c93f1e4f981533bb14ccb79af5183e9dada862c24596ebb73069a2b4  hov-guard-darwin-arm64
+411e55662ffdc2189584a1907b5711788bf3d81168ea4a07000c50cd4a29e199  hov-guard-linux-amd64
+58e83e9b03ddcb8cc0e8afcd598701268fe71ce45f028fae7319db81d4e873ec  hov-guard-linux-arm64
+38f069a89939277e1c654a53b5d23924cbb8ec2f7e58eb30c96c389ef62291c8  hov-guard-windows-amd64
 END_OF_FILE
 cat >"$at/VERSION.$$" <<'END_OF_FILE' && mv -f "$at/VERSION.$$" "$at/VERSION" || return 1
-0.1.36
+0.1.37
 END_OF_FILE
 }
 hov_guard

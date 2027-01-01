@@ -688,6 +688,15 @@ func open() (string, error) {
 	return store, nil
 }
 
+// Store is the folder for all copies, or nothing when none are kept.
+func Store() string {
+	store, err := open()
+	if err != nil {
+		return ""
+	}
+	return store
+}
+
 const about = `hov-guard keeps copies here of small files that Git does not hold, such as .env, a local
 database or an edit that is not committed. Each folder is one checkout.
 
@@ -2417,6 +2426,8 @@ func script(dir, top string, link bool) error {
 umask 077
 kept=%s
 export top=%s instead="$kept/replaced-$$"
+# A sandbox can keep this folder from being written. Our git has its copies in that one.
+if mkdir "$instead" 2>/dev/null; then rmdir "$instead"; else instead="$top/.git/hov-guard/$(date +%%Y%%m%%d-%%H%%M%%S)-$$"; fi
 %scd "$kept/files" && find . -type f -exec sh -c '
   bad=0
   aside() {
@@ -2442,7 +2453,9 @@ export top=%s instead="$kept/replaced-$$"
       fi
       at=$at/
     done
-    if [ -e "$top/$file" ] || [ -L "$top/$file" ]; then aside "$file" || { bad=1; continue; }; fi
+    if [ -e "$top/$file" ] || [ -L "$top/$file" ]; then
+      aside "$file" || { echo "not put back: $top/$file. Move that file away, and run this again." >&2; bad=1; continue; }
+    fi
     if cp -p "./$file" "$top/$file"; then
       echo "put back $top/$file"
     else

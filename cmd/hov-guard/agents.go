@@ -17,6 +17,7 @@ import (
 	"github.com/StartupBros-com/hov-guard/internal/host"
 	"github.com/StartupBros-com/hov-guard/internal/host/filepath"
 	"github.com/StartupBros-com/hov-guard/internal/host/os"
+	"github.com/StartupBros-com/hov-guard/internal/spare"
 )
 
 // The plugin also runs in other agents. Codex and Copilot CLI hand its hooks what Claude Code
@@ -35,13 +36,14 @@ const (
 	hermes    = "hermes"
 	muse      = "muse"
 	posit     = "posit"
+	reasonix  = "reasonix"
 	vscode    = "vscode"      // its own agent: the one of Copilot CLI, which it has too, is "copilot"
 	patchTool = "apply_patch" // how Codex edits, makes and deletes files
 )
 
 // ownForm holds the agents whose events a program from before their time reads as nothing to
 // check. run.sh asks an earlier version whether it knows them (--knows) before it falls back on it.
-var ownForm = []string{gemini, grok, crush, vscode, posit, muse}
+var ownForm = []string{gemini, grok, crush, vscode, posit, muse, reasonix}
 
 // foreign reports an agent other than Claude Code: one that gives a hook no file with which
 // to change the PATH of its shells.
@@ -52,6 +54,9 @@ func (ev event) foreign() bool { return ev.Host != "" }
 func (ev event) onPath() bool {
 	return slices.Contains([]string{"omp", "opencode", "pi", crush}, ev.Host)
 }
+
+// onlyRefuses reports an agent that takes no other command from a hook.
+func (ev event) onlyRefuses() bool { return ev.Host == posit || ev.Host == reasonix }
 
 // hostOf is the agent whose hook this is, when what it hands over does not tell. run.sh names
 // most of them. Codex, Copilot CLI and Grok run the hooks of Claude Code: each names the plugin's
@@ -491,9 +496,12 @@ func sharedFolder() string {
 	return filepath.Join(folder, links)
 }
 
-// putOnPath reports that the user's settings of Posit Assistant put the stand-ins first on the PATH
-// of its shells. Nothing else can: it takes no other command from a hook.
-func putOnPath() bool {
+// putOnPath reports that the user's settings put the stand-ins first on the PATH of the agent's
+// shells. Nothing else can where a hook only refuses.
+func (ev event) putOnPath() bool {
+	if ev.Host == reasonix {
+		return loadedByReasonix()
+	}
 	var has struct {
 		Env struct {
 			Set struct{ PATH string } `json:"set"`
@@ -521,15 +529,121 @@ func (ev event) bring() string {
 	if real, err := filepath.EvalSymlinks(filepath.Join(bin, "rm")); err != nil || !isThisProgram(real) {
 		return ""
 	}
-	file, line := pathFile(bin), pathLine(filepath.Dir(bin))
-	if text, err := os.ReadFile(file); err != nil || string(text) != line {
-		staged := fmt.Sprintf("%s.%d", file, os.Getpid())
-		if os.WriteFile(staged, []byte(line), 0o600) != nil || os.Rename(staged, file) != nil {
-			return ""
-		}
+	if !writePathFile(bin) {
+		return ""
 	}
 	return ev.front(bin, command) + command
 }
+
+func writePathFile(bin string) bool {
+	file, line := pathFile(bin), pathLine(filepath.Dir(bin))
+	if text, err := os.ReadFile(file); err == nil && string(text) == line {
+		return true
+	}
+	staged := fmt.Sprintf("%s.%d", file, os.Getpid())
+	return os.WriteFile(staged, []byte(line), 0o600) == nil && os.Rename(staged, file) == nil
+}
+
+// startReasonix tells the agent what no hook can tell it later: after a command Reasonix hands on
+// nothing. And it gives the line for the settings, whose path differs from machine to machine.
+func startReasonix(out io.Writer, bin string) error {
+	if !writePathFile(bin) {
+		return errors.New("the file for its shells to load could not be written")
+	}
+	if store := spare.Store(); store != "" {
+		fmt.Fprintf(out, "hov-guard: before each command it copies small files that Git does not hold, such as .env. Here it cannot tell you when a command deleted or overwrote one. "+
+			"If one is gone or changed that should not be, look for it here, the newest first: ls -dt %s/*/taken/*\n"+
+			"Each of these folders has the name of a checkout, the files that one command took, and a script that puts them back: sh <folder>/restore\n", store)
+	}
+	if !loadedByReasonix() {
+		fmt.Fprintf(out, "hov-guard: only the commands you type are checked, and not what a script calls. For that the user adds this to %s, which you can tell them once:\n[tools.shell.env]\nBASH_ENV = '%s'\n",
+			filepath.Join(reasonixHome(), "config.toml"), pathFile(bin))
+	}
+	return nil
+}
+
+func reasonixHome() string {
+	user, _ := os.UserHomeDir()
+	return cmp.Or(os.Getenv("REASONIX_HOME"), filepath.Join(user, ".reasonix"))
+}
+
+// loadedByReasonix reports that BASH_ENV in its settings names that file, which every bash then
+// loads. Settings that it cannot be sure about count as none: then a command is refused when it
+// deletes something that only shows once it runs.
+func loadedByReasonix() bool {
+	text, err := os.ReadFile(filepath.Join(reasonixHome(), "config.toml"))
+	if err != nil {
+		return false
+	}
+	for _, name := range []string{"reasonix.toml", ".reasonix/reasonix.toml"} { // which go before the user's
+		its, err := os.ReadFile(filepath.Join(os.Getenv("REASONIX_WORKSPACE_ROOT"), name))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+		if named, sure := bashEnv(string(its)); named != "" || !sure {
+			return false
+		}
+	}
+	named, sure := bashEnv(string(text))
+	user, _ := os.UserHomeDir()
+	for _, short := range []string{"~/", "$HOME/", "${HOME}/"} {
+		if rest, ok := strings.CutPrefix(named, short); ok {
+			named = filepath.Join(user, rest)
+		}
+	}
+	bin := sharedFolder()
+	_, err = os.Stat(filepath.Join(bin, "rm"))
+	return err == nil && sure && named != "" && filepath.Clean(named) == pathFile(bin) && writePathFile(bin)
+}
+
+// bashEnv reads what Reasonix settings have as BASH_ENV. It is not sure of them when they name a
+// shell that is not bash, or are written in a way that it does not read.
+func bashEnv(settings string) (named string, sure bool) {
+	table := ""
+	for line := range strings.Lines(settings) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.Contains(line, `"""`) || strings.Contains(line, "'''") {
+			return "", false
+		}
+		if strings.HasPrefix(line, "[") {
+			name, _, _ := strings.Cut(strings.TrimLeft(line, "["), "]")
+			table = plainKey(name) + "."
+			continue
+		}
+		key, rest, _ := strings.Cut(line, "=")
+		key = plainKey(table + key)
+		if key != "tools" && key != "tools.shell" && !strings.HasPrefix(key, "tools.shell.") {
+			continue
+		}
+		m := aText.FindStringSubmatch(strings.TrimSpace(rest))
+		switch key {
+		case "tools", "tools.shell", "tools.shell.env": // all in one line
+			return "", false
+		case "tools.shell.env.BASH_ENV", "tools.shell.prefer", "tools.shell.path":
+			if m == nil {
+				return "", false
+			}
+			value := cmp.Or(m[1], m[2])
+			switch {
+			case key == "tools.shell.env.BASH_ENV":
+				named = value
+			case value != "" && !slices.Contains([]string{"auto", "bash"}, strings.TrimSuffix(filepath.Base(value), ".exe")):
+				return "", false
+			}
+		}
+	}
+	return named, true
+}
+
+// plainKey is a key of TOML without the quotes and spaces that it may have around its parts.
+func plainKey(key string) string {
+	return strings.NewReplacer(" ", "", "\t", "", `"`, "", "'", "").Replace(key)
+}
+
+var aText = regexp.MustCompile(`^(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$`)
 
 func pathFile(bin string) string { return filepath.Join(filepath.Dir(bin), "path.sh") }
 
