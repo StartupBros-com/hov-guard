@@ -70,13 +70,14 @@ if [ "${2-}" = agy ]; then
   fi
   exit 0
 fi
-case ${2-} in gemini | crush | vscode) # which name no data folder either
+case ${2-} in gemini | crush | vscode | muse) # which name no data folder either, but for Muse Code
   unset PLUGIN_DATA COPILOT_PLUGIN_DATA GROK_PLUGIN_DATA
-  export HOV_GUARD_AGENT="$2" CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
+  [ "$2" = muse ] || export CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
+  export HOV_GUARD_AGENT="$2"
   [ "$1" = --hook ] || exec sh "$0" "$1"
   ;;
 esac
-case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vscode | --hook:posit)
+case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vscode | --hook:posit | --hook:muse)
   # A failure of this hook does not block, as it does for Bash in Claude Code: on Windows without
   # Git Bash it can never start, and Gemini CLI lets the command through. Where it does start, a
   # check that breaks or hangs says no itself.
@@ -86,6 +87,7 @@ case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vs
     crush) off='crush plugin uninstall StartupBros-com/hov-guard' ;;
     vscode) off=$vscode ;;
     posit) off=$posit ;;
+    muse) off='muse plugins disable hov-guard' ;;
   esac
   [ ! -x /usr/bin/timeout ] || limit='/usr/bin/timeout 25' # hooks.json gives up after 30
   code=0
@@ -134,7 +136,7 @@ older() { # the program an earlier version of the plugin left here
     [ ! -x "$earlier" ] || found=$earlier
   done
   [ -n "$found" ] || return 1
-  case $agent in gemini | grok | crush | vscode | posit) # one from before it knew this agent lets everything through
+  case $agent in gemini | grok | crush | vscode | posit | muse) # one from before it knew this agent lets everything through
     "$found" --knows "$agent" </dev/null >/dev/null 2>&1 || return 1 ;;
   esac
   program=$found
@@ -168,6 +170,7 @@ case $agent in
     ;;
   gemini) off=$off'gemini extensions disable hov-guard' ;;
   hermes) off=$off'hermes plugins disable hov-guard' ;;
+  muse) off=$off'muse plugins disable hov-guard' ;;
   omp) off=$off"omp plugin uninstall hov-guard@$market" ;;
   opencode) off="${off}take hov-guard out of the plugin list in ~/.config/opencode/opencode.json" ;;
   vscode) off=$off$vscode ;;

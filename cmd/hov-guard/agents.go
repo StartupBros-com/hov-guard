@@ -549,6 +549,8 @@ func (ev event) front(bin, command string) string {
 			return load + " || exit\n"
 		}
 		return load + " && "
+	case muse: // which asks the user about each part that changes a variable, and not about this one
+		return load + "; "
 	case vscode: // whose terminal keeps its PATH, and that file adds to it once
 		if filepath.Base(os.Getenv("SHELL")) != "fish" {
 			return load + "; "

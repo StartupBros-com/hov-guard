@@ -189,6 +189,26 @@ check 'Posit: and so is R code that looks like one' 'exit 2' "$(posit none/$thei
 check 'Posit: a check that breaks refuses the command' 'the check itself failed exit 2' \
   "$(posit $theirs release --hook "$(typed ls)" posit | grep -o 'the check itself failed\|^exit 2' | xargs)"
 
+# Muse Code, which has a file for each hook, starts the one before a tool for every tool, and runs a
+# command when a hook fails with anything but 2
+muse() { # <data folder> <release folder> <file> <input>
+  local code=0
+  printf '%s' "$4" | CLAUDE_PLUGIN_DATA="$tmp/$1" PLUGIN_DATA="$tmp/$1" HOV_GUARD_DOWNLOADS="$files/$2" sh "$tmp/plugin/hooks/muse-$3.sh" 2>&1 || code=$?
+  echo "exit $code"
+}
+bash='{"tool_name":"bash","tool_input":{"command":"ls"}}'
+check 'Muse: its first session downloads the program' $'--session-start: {}\nexit 0' "$(muse with-muse release session '{}')"
+check 'Muse: into the folder it names' "with-muse/$version-$os-$arch/hov-guard$exe" "$(cd "$tmp" && find with-muse -type f)"
+check 'Muse: a command is checked' "--hook: $bash"$'\nexit 0' "$(muse with-muse empty before "$bash")"
+check 'Muse: another tool is not' 'exit 0' "$(muse with-muse empty before '{"tool_name":"read_file","tool_input":{"path":"a"}}')"
+check 'Muse: after a command too, also one that failed' $'--hook: {"a":9}\nexit 0 --hook: {"a":10}\nexit 0' "$(muse with-muse empty after '{"a":9}') $(muse with-muse empty failed '{"a":10}')"
+check 'Muse: with no program one that looks like a delete is refused' 'muse plugins disable hov-guard exit 2' \
+  "$(muse no-muse empty before '{"tool_name":"bash","tool_input":{"command":"rm -rf x"}}' | tee "$tmp/refusal" | turnoff) $(tail -n 1 "$tmp/refusal")"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/with-muse/$version-$os-$arch/hov-guard$exe"
+check 'Muse: a check that breaks refuses the command' 'the check itself failed exit 2' \
+  "$(muse with-muse release before "$bash" | grep -o 'the check itself failed\|^exit 2' | xargs)"
+check 'Muse: the plugin names files that are there' '' "$(jq -r '.capabilities.hooks[].command[1]' plugin/.muse-plugin/plugin.json | while read -r file; do [ -f "plugin/$file" ] || echo "$file"; done)"
+
 # VS Code's own agent, which names no data folder and runs every hook for every tool
 code() { # <share folder> <release folder> <mode> <input> [powershell]
   local code=0

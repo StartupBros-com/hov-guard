@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(cat plugin/VERSION)
-for file in plugin/.claude-plugin/plugin.json gemini-extension.json package.json; do
+for file in plugin/.claude-plugin/plugin.json plugin/.muse-plugin/plugin.json gemini-extension.json package.json; do
   manifest=$(jq -r .version "$file")
   [ "$manifest" = "$version" ] || { echo "plugin/VERSION says $version and $file $manifest. Run release/prepare.sh." >&2; exit 1; }
 done
