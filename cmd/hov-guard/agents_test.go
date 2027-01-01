@@ -401,58 +401,70 @@ func TestVSCode(t *testing.T) {
 		t.Errorf("git status in /dev: %s", got)
 	}
 	files := t.TempDir()
-	out, sets, moves := filepath.Join(files, "out"), filepath.Join(files, "sets.sh"), filepath.Join(files, "moves.sh")
-	for path, text := range map[string]string{sets: "export A=1 # cd-rom\n", moves: "cd /\n"} {
+	sets, moves, loads := filepath.Join(files, "sets.sh"), filepath.Join(files, "moves.sh"), filepath.Join(files, "loads.sh")
+	for path, text := range map[string]string{sets: "export A=1 # the source, cd-rom\n", moves: "cd /\n", loads: ". " + moves + "\n"} {
 		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for command, folder := range map[string]string{
-		"test -d nope && cd nope":   "/dev", // it is not there
 		"false && ls":               "/dev",
-		"pushd / && popd":           "/dev",
-		"cd / && cd -":              "/dev",
 		". " + sets:                 "/dev",
-		"test -d shm && cd shm":     "/dev/shm",
 		"cd / ; cd dev":             "/dev",
 		`(cd "$X" && ls); (cd /)`:   "/dev", // these end with their own shell
 		"sh -c 'cd /'":              "/dev",
 		`x=$(cd / && pwd)`:          "/dev",
 		`eval "cd shm"`:             "/dev/shm",
+		"test -d shm && cd shm":     "/dev/shm",
+		"test -d nope && cd nope":   "/dev", // it is not there
 		`for a in x; do cd /; done`: top,
 		"cd /":                      top,
 		"cd ..":                     top,
-		// It can be there, and nobody is told.
-		"make && cd ..":      top,
-		"cd -":               top,
-		"cd -; cd usr":       top,
-		`cd "$(cat where)"`:  top,
-		". " + moves:         top,
-		"popd; echo; ls /":   top,
-		"cd .. && make && l": top,
+		"make && cd ..":             top, // it can be there, and nobody is told
+		"cd .. && make && l":        top,
+		"cd -":                      top,
+		"cd -; cd usr":              top,
+		`cd "$(cat where)"`:         top,
+		"popd; echo; ls /":          top,
+		". " + moves:                top,
+		". " + loads:                top,
+		"f() { cd /; }; f":          top,
 	} {
 		ran("cd /dev", "")
 		ran(command, "")
 		at(folder, "after "+command)
+		// What is refused in every folder but a few is refused where nobody can tell.
+		if got := before("find . -type f -delete"); !denied(got) && strings.Contains(command, "cat where") {
+			t.Errorf("find after %s: %s", command, got)
+		}
 	}
-	ran("cd /", "")
-	ran("make && cd dev", "") // the same from the other side: the make can have failed
-	at(top, "after a cd that hangs on another command")
-	if got := before(wipe); !strings.Contains(got, "one of these folders") || !strings.Contains(got, "/dev, /") {
+	project = "/dev" // and now the terminal is the one in /
+	for _, commands := range [][]string{
+		{"cd /", "test -d nope && mkdir -p nope && cd nope"},
+		{"cd /", "test -d nope && mkdir -p shm && cd dev/shm"},
+		{"cd /", "cd etc", "cd -"},
+		{"cd /", "pushd etc", "popd"},
+		{"cd /", "make && cd dev"},
+		{"cd /", "make && cd dev", "cd shm", "cd /nowhere"},
+	} {
+		ran("sleep 99", "x\nexit\n\nCommand exited with code 0")
+		at("/dev", "in a new terminal")
+		for _, command := range commands {
+			ran(command, "")
+		}
+		at(top, "after "+strings.Join(commands, ", "))
+	}
+	if got := before(wipe); !strings.Contains(got, "in one of these: ") || !strings.Contains(got, "a cd to the full path") {
 		t.Errorf("no word on the folders: %s", got)
 	}
-	ran("cd shm", "")
-	ran("cd ..", "")
-	at(top, "after more of them")
 	ran("cd /dev && ls", "")
 	at("/dev", "after a cd to a full path")
-	ran("cd /", "")
-	before("mkdir -p " + out + " && cd " + out)
-	if err := os.Mkdir(out, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	after("mkdir -p "+out+" && cd "+out, "")
-	at(out, "in a new folder")
+	before("cd /") // two at once
+	before("ls")
+	after("cd /", "")
+	after("ls", "")
+	at(top, "after two at once")
+	project = top
 	const id = "0b9f3c52-7d1e-4c55-9a11-2f6c1f0e8d77"
 	for _, said := range []string{"Command is now running in terminal with ID=" + id, "\n\nNote: This terminal execution was moved to the background using the ID " + id + ". More",
 		"Note: The tool simplified the command to `x`, and that command is now running in terminal with ID=" + id, "one\nexit\n\nCommand exited with code 3"} {

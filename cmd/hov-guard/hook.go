@@ -162,13 +162,18 @@ func (ev event) copies(out io.Writer) error {
 		for _, path := range ev.wrote() {
 			spare.Wrote(about, path, ev.before())
 		}
-		switch {
-		case !ev.runs():
-		case ev.Name == "PostToolUse" || ev.Name == "PostToolUseFailure":
-			said <- spare.After(about)
-		default:
-			spare.Before(about)
+		var told []string
+		for _, folder := range append([]string{ev.Cwd}, ev.also...) {
+			if about.Cwd = folder; !ev.runs() || folder == "" && len(ev.also) > 0 {
+				continue
+			}
+			if ev.Name != "PostToolUse" && ev.Name != "PostToolUseFailure" {
+				spare.Before(about)
+			} else if text := spare.After(about); text != "" {
+				told = append(told, text)
+			}
 		}
+		said <- strings.Join(told, "\n")
 	}()
 	select {
 	case text := <-said:
@@ -237,6 +242,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 		d := newDecider()
 		d.plugin, d.cells, d.brings = true, ev.Host == "omp", ev.foreign() && !ev.onPath() || ev.unasked()
 		d.native = ev.Tool == powerShell && req.Command != ev.Input.Command
+		d.stays = ev.stays()
 		return d, d.decide(req)
 	}
 	var d *decider
@@ -285,8 +291,9 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 		}
 	}
 	if a.Decision == "deny" && len(ev.also) > 0 {
-		a.Message += "\nThe terminal can be in one of these folders, and nothing here tells which: " + strings.Join(append([]string{ev.Cwd}, ev.also...), ", ") +
-			". If you meant another than the one above, begin the command with a cd to the full path of its folder."
+		a.Message += "\nAn earlier cd may not have run, or went to a folder that hov-guard cannot tell. So the terminal can be in one of these: " +
+			strings.Join(once(append([]string{ev.Cwd}, slices.DeleteFunc(slices.Clone(ev.also), func(s string) bool { return s == "" })...)), ", ") +
+			". Begin the command with a cd to the full path of the folder you mean."
 	}
 	if ev.Input.into && a.Rule == ruleUnread { // an answer to a program, and no shell
 		return ev.silent(out)
@@ -526,6 +533,9 @@ func tidy(sessions, self string) {
 		info, err := os.Stat(filepath.Join(folder, envNote))
 		if err != nil {
 			info, err = os.Stat(filepath.Join(folder, folderNow))
+		}
+		if notes, _ := filepath.Glob(filepath.Join(folder, folderNext+"*")); err != nil && len(notes) > 0 {
+			info, err = os.Stat(notes[0])
 		}
 		if err == nil && time.Since(info.ModTime()) > 30*24*time.Hour {
 			os.RemoveAll(folder)
