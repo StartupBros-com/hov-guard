@@ -110,40 +110,58 @@ func rGiven(args []string, names ...string) []string {
 	return given
 }
 
-// rEach gives the values in a c(...), also of one that a variable holds.
-func rEach(value string, bound map[string]string, depth int) (all []string) {
-	if to, ok := bound[value]; ok && depth < 8 && strings.HasPrefix(to, "c(") {
-		return rEach(to, bound, depth+1)
+// rValues follows the variables of such code. One can lead back to itself, and a list can hold
+// others many times over, so it takes a fixed number of steps.
+type rValues struct {
+	bound map[string]string
+	left  int
+}
+
+// each gives the values in a c(...), also of one that a variable holds.
+func (r *rValues) each(value string) (all []string) {
+	if r.left--; r.left < 0 {
+		return nil
+	}
+	if to := r.bound[value]; strings.HasPrefix(to, "c(") {
+		return r.each(to)
 	}
 	list, ok := strings.CutPrefix(value, "c(")
-	if !ok || !strings.HasSuffix(list, ")") || depth > 8 {
+	if !ok || !strings.HasSuffix(list, ")") {
 		return []string{value}
 	}
 	for _, one := range arguments(list, true) {
-		all = append(all, rEach(strings.TrimSpace(one), bound, depth+1)...)
+		all = append(all, r.each(strings.TrimSpace(one))...)
 	}
 	return all
 }
 
-// rWords is what system2 puts behind the program. It quotes nothing, so a shell reads it all. What
+// words is what system2 puts behind the program. It quotes nothing, so a shell reads it all. What
 // is not written out is left out.
-func rWords(value string, bound map[string]string) (words []string) {
-	for _, one := range rEach(value, bound, 0) {
-		if to, ok := bound[one]; ok {
+func (r *rValues) words(value string) (words []string) {
+	for _, one := range r.each(value) {
+		if to, ok := r.bound[one]; ok {
 			one = to
-		}
-		if inside, ok := strings.CutPrefix(one, "shQuote("); ok {
-			if args := arguments(inside, true); len(args) > 0 {
-				for _, word := range rWords(strings.TrimSpace(args[0]), bound) {
-					words = append(words, quoted(word))
-				}
-			}
-			continue
 		}
 		if inside, ok := strings.CutPrefix(one, "expanduser("); ok {
 			one = strings.TrimSuffix(inside, ")")
 		}
-		if m := quotedText.FindStringSubmatch(one); m != nil {
+		if inside, ok := strings.CutPrefix(one, "shQuote("); ok {
+			if args := arguments(inside, true); len(args) > 0 {
+				for _, word := range r.words(strings.TrimSpace(args[0])) {
+					if len(word) < 4096 { // each round of quotes makes it longer
+						words = append(words, quoted(word))
+					}
+				}
+			}
+		} else if inside, ok := strings.CutPrefix(one, "path.join("); ok {
+			args, parts := arguments(inside, true), []string(nil)
+			for _, arg := range args {
+				parts = append(parts, r.words(strings.TrimSpace(arg))...)
+			}
+			if len(parts) == len(args) {
+				words = append(words, strings.Join(parts, "/"))
+			}
+		} else if m := quotedText.FindStringSubmatch(one); m != nil {
 			words = append(words, escaped.Replace(m[4]))
 		}
 	}
@@ -157,7 +175,7 @@ func fromR(code string) string {
 	for _, one := range rNames {
 		code = one.is.ReplaceAllString(code, one.as)
 	}
-	bound := bindings(code, true)
+	values := rValues{bindings(code, true), 500}
 	var found strings.Builder
 	calls(code, true, rCalls, func(name string, args []string) {
 		switch name {
@@ -167,8 +185,8 @@ func fromR(code string) string {
 			}
 		case "system2(":
 			given := rGiven(args, "command", "args")
-			if program := rWords(given[0], bound); len(program) == 1 {
-				line := strings.Join(append([]string{quoted(program[0])}, rWords(given[1], bound)...), " ")
+			if program := values.words(given[0]); len(program) == 1 {
+				line := strings.Join(append([]string{quoted(program[0])}, values.words(given[1])...), " ")
 				found.WriteString("\nsystem(\"" + rText.Replace(line) + "\")")
 			}
 		default:
@@ -179,7 +197,7 @@ func fromR(code string) string {
 			if given[1] != "TRUE" && given[1] != "T" {
 				return // one file, or an empty folder
 			}
-			for _, path := range rEach(given[0], bound, 0) {
+			for _, path := range values.each(given[0]) {
 				found.WriteString("\nrmtree(" + path + ")")
 			}
 		}
