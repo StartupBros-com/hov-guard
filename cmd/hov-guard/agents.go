@@ -32,13 +32,14 @@ const (
 	gemini    = "gemini"
 	grok      = "grok"
 	hermes    = "hermes"
+	posit     = "posit"
 	vscode    = "vscode"      // its own agent: the one of Copilot CLI, which it has too, is "copilot"
 	patchTool = "apply_patch" // how Codex edits, makes and deletes files
 )
 
 // ownForm holds the agents whose events a program from before their time reads as nothing to
 // check. run.sh asks an earlier version whether it knows them (--knows) before it falls back on it.
-var ownForm = []string{gemini, grok, crush, vscode}
+var ownForm = []string{gemini, grok, crush, vscode, posit}
 
 // foreign reports an agent other than Claude Code: one that gives a hook no file with which
 // to change the PATH of its shells.
@@ -57,6 +58,8 @@ func hostOf() string {
 	name, data := os.Getenv("HOV_GUARD_AGENT"), os.Getenv("CLAUDE_PLUGIN_DATA")
 	switch {
 	case name != "" || data == "":
+	case strings.Contains(strings.ReplaceAll(data, `\`, "/"), "/.posit/"):
+		return posit
 	case data == os.Getenv("PLUGIN_DATA"):
 		return codex
 	case data == os.Getenv("COPILOT_PLUGIN_DATA"):
@@ -80,6 +83,11 @@ type input struct {
 	Dir    string `json:"dir_path"`      // Gemini CLI: where this one runs, when that is not the agent's folder
 	Behind bool   `json:"is_background"` // Gemini CLI
 	Work   string `json:"working_dir"`   // Crush: the same as dir_path
+
+	Later bool   `json:"runInBackground"` // Posit Assistant
+	Diff  string `json:"patch"`           // Posit Assistant
+	Code  string `json:"code"`            // Posit Assistant, with the next one
+	In    string `json:"language"`
 
 	Named    string `json:"filePath"` // VS Code
 	Patch    string `json:"input"`    // VS Code: what apply_patch is given
@@ -137,6 +145,19 @@ func (ev *event) asClaude() {
 			ev.Cwd = ev.inside(ev.Input.Dir)
 		case "write_file", "replace":
 			ev.Tool, ev.Input.File = "Write", ev.inside(ev.Input.File)
+		}
+	case posit:
+		ev.Input.Goes = ev.Input.Later
+		switch ev.Tool {
+		case "executeCode": // as the command that would run it
+			ev.Tool, ev.Input.Command = "Bash", "python3 -c "+quoted(ev.Input.Code)
+			if !strings.EqualFold(ev.Input.In, "python") {
+				ev.Input.Command = "Rscript -e " + quoted(ev.Input.Code)
+			}
+		case patchTool:
+			ev.Input.Command = ev.Input.Diff
+		default:
+			ev.Tool = cmp.Or(map[string]string{"bash": "Bash", "powershell": powerShell, "edit": "Edit", "write": "Write", "notebookEdit": "NotebookEdit"}[ev.Tool], ev.Tool)
 		}
 	case vscode:
 		ev.Input.File = ev.Input.Named

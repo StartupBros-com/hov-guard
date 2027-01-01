@@ -170,6 +170,23 @@ printf '#!/bin/sh\nexit 1\n' >"$tmp/with-gemini/hov-guard/$version-$os-$arch/hov
 check 'Gemini: a check that breaks refuses the command' 'the check itself failed exit 2' \
   "$(gemini with-gemini release --hook "$(typed ls)" | grep -o 'the check itself failed\|^exit 2' | xargs)"
 
+# Posit Assistant, which has hooks of its own in hooks.json and names the same data folder twice
+posit() { # <data folder> <release folder> <mode> <input> [posit]
+  local code=0
+  printf '%s' "$4" | CLAUDE_PLUGIN_DATA="$tmp/$1" PLUGIN_DATA="$tmp/$1" HOV_GUARD_DOWNLOADS="$files/$2" sh "$tmp/plugin/hooks/run.sh" "$3" ${5+"$5"} 2>&1 || code=$?
+  echo "exit $code"
+}
+theirs=.posit/assistant/plugins/data/hov-guard/hov-guard
+check 'Posit: its first session downloads the program' $'--session-start: {}\nexit 0' "$(posit $theirs release --session-start '{}')"
+check 'Posit: a command is checked' "--hook: $(typed ls)"$'\nexit 0' "$(posit $theirs empty --hook "$(typed ls)" posit)"
+check 'Posit: after a command too' $'--hook: {"a":8}\nexit 0' "$(posit $theirs empty --after '{"a":8}' posit)"
+check 'Posit: its hooks are for no other agent' 'exit 0 exit 0' "$(posit data empty --hook "$(typed 'rm -rf x')" posit) $(posit data empty --after '{}' posit)"
+check 'Posit: with no program one that looks like a delete is refused' 'press Ctrl+G in Posit Assistant and disable hov-guard exit 2' \
+  "$(posit none/$theirs empty --hook "$(typed 'rm -rf x')" posit | tee "$tmp/refusal" | turnoff) $(tail -n 1 "$tmp/refusal")"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/$theirs/$version-$os-$arch/hov-guard$exe"
+check 'Posit: a check that breaks refuses the command' 'the check itself failed exit 2' \
+  "$(posit $theirs release --hook "$(typed ls)" posit | grep -o 'the check itself failed\|^exit 2' | xargs)"
+
 # VS Code's own agent, which names no data folder and runs every hook for every tool
 code() { # <share folder> <release folder> <mode> <input> [powershell]
   local code=0
