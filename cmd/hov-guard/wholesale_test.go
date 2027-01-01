@@ -198,6 +198,8 @@ func TestDecideRCode(t *testing.T) {
 		{"a raw text", "", `Rscript -e 'unlink(r"(~)", recursive = TRUE)'`, "home", "{home}", "fixed"},
 		{"a list in a variable", "", `Rscript -e 'old <- c("build", "{repo}"); unlink(old, recursive = TRUE)'`, "checkout", "{repo}", "override"},
 		{"home by another name", "", `Rscript -e 'unlink(fs::path_home(), recursive = TRUE)'`, "home", "{home}", "fixed"},
+		{"behind a variable that leads to itself", "", `Rscript -e 'path <- shQuote(path); system2("ls", path); unlink("~", recursive = TRUE)'`, "home", "{home}", "fixed"},
+		{"behind many other calls", "", "Rscript - <<'EOF'\n" + strings.Repeat("system2('git', 'status')\n", 600) + "unlink('~', recursive = TRUE)\nEOF", "home", "{home}", "fixed"},
 		{"on purpose", "", `HOV_GUARD_REMOVE={repo} Rscript -e 'unlink("{repo}", recursive = TRUE)'`, "", "", ""},
 
 		{"builds and scratch", "", `Rscript -e 'unlink(c("_site", "docs/_book", "/tmp/x"), recursive = TRUE); unlink("out/*"); unlink(tempdir(), recursive = TRUE)'`, "", "", ""},

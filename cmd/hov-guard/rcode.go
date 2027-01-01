@@ -111,7 +111,7 @@ func rGiven(args []string, names ...string) []string {
 }
 
 // rValues follows the variables of such code. One can lead back to itself, and a list can hold
-// others many times over, so it takes a fixed number of steps.
+// others many times over, so there is a limit to the steps for each thing that is looked up.
 type rValues struct {
 	bound map[string]string
 	left  int
@@ -175,7 +175,8 @@ func fromR(code string) string {
 	for _, one := range rNames {
 		code = one.is.ReplaceAllString(code, one.as)
 	}
-	values := rValues{bindings(code, true), 500}
+	bound := bindings(code, true)
+	values := func() *rValues { return &rValues{bound, 500} }
 	var found strings.Builder
 	calls(code, true, rCalls, func(name string, args []string) {
 		switch name {
@@ -185,8 +186,8 @@ func fromR(code string) string {
 			}
 		case "system2(":
 			given := rGiven(args, "command", "args")
-			if program := values.words(given[0]); len(program) == 1 {
-				line := strings.Join(append([]string{quoted(program[0])}, values.words(given[1])...), " ")
+			if program := values().words(given[0]); len(program) == 1 {
+				line := strings.Join(append([]string{quoted(program[0])}, values().words(given[1])...), " ")
 				found.WriteString("\nsystem(\"" + rText.Replace(line) + "\")")
 			}
 		default:
@@ -197,7 +198,7 @@ func fromR(code string) string {
 			if given[1] != "TRUE" && given[1] != "T" {
 				return // one file, or an empty folder
 			}
-			for _, path := range values.each(given[0]) {
+			for _, path := range values().each(given[0]) {
 				found.WriteString("\nrmtree(" + path + ")")
 			}
 		}

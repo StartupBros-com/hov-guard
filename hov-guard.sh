@@ -247,11 +247,11 @@ printf '%s' "$input" | "$program" "$mode"
 END_OF_FILE
 cat >"$at/hooks/programs.sha256.$$" <<'END_OF_FILE' && mv -f "$at/hooks/programs.sha256.$$" "$at/hooks/programs.sha256" || return 1
 # Built by release/build.sh. CI builds them again before it publishes them.
-5b95d6c6aefd7be3caffad01016076cb59e85d9838775ba6a669cf5946d9f724  hov-guard-darwin-amd64
-198bb30c02ed01a9b5702dd5a12b3761136fc3974c36348ad86c28cc66b1dfa8  hov-guard-darwin-arm64
-483fca0aa89bbd2e8517b3c3e17afa881dc708acbc4bbf4225ae05173d9ea908  hov-guard-linux-amd64
-bf4d675f0fbddb37a70b4c6d01502b7884847c172f423b5a01e95d91eb03017e  hov-guard-linux-arm64
-2a7282356ec72b7f8d036073cddf07403812bf653b9dee86852e69e509dc9227  hov-guard-windows-amd64
+5475798f796e6835889a2678a3d1fbdf9930746a48b880bebc793850fb69c5c7  hov-guard-darwin-amd64
+5eeb8977cf8a66e5a31c2fe1d8216a723ff47bd7f611750ad73275e0b89ef0de  hov-guard-darwin-arm64
+c973880542ae4b575cb50b12d314ad0614dc9f2ce62755c41bc514fafcd824d1  hov-guard-linux-amd64
+a1130b6bea8715ea16887f7ab0a1f8151af57a1ab714679db3d86d3cd0c6374b  hov-guard-linux-arm64
+4367b7f4910da008006b29ca2a32b98a3fa1c08c6cc990d3a4e81320530e38e8  hov-guard-windows-amd64
 END_OF_FILE
 cat >"$at/VERSION.$$" <<'END_OF_FILE' && mv -f "$at/VERSION.$$" "$at/VERSION" || return 1
 0.1.35
