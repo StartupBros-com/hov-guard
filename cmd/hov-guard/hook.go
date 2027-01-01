@@ -338,7 +338,11 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 	if slices.Contains([]string{codex, agy, "omp"}, ev.Host) {
 		return ev.answer(out, reply{Decision: "allow", Input: map[string]any{"command": with}})
 	}
-	return ev.answer(out, reply{Input: ev.whole(with)}) // an "allow" would answer for the user
+	r := reply{Input: ev.whole(with)} // an "allow" would answer for the user
+	if ev.Host == muse {              // but not in Muse Code, which still asks, and takes no changed command without one
+		r.Decision = "allow"
+	}
+	return ev.answer(out, r)
 }
 
 // Each session has a folder of links under the names of the programs this one stands in

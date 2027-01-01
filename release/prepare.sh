@@ -12,7 +12,7 @@ out=$(mktemp -d) || exit 1
 trap 'rm -rf "${out:?}"' EXIT
 bash release/build.sh "$out"
 echo "$version" >plugin/VERSION
-for file in plugin/.claude-plugin/plugin.json gemini-extension.json package.json; do
+for file in plugin/.claude-plugin/plugin.json plugin/.muse-plugin/plugin.json gemini-extension.json package.json; do
   manifest=$(jq --arg v "$version" '.version = $v' "$file")
   printf '%s\n' "$manifest" >"$file"
 done

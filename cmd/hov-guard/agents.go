@@ -33,6 +33,7 @@ const (
 	gemini    = "gemini"
 	grok      = "grok"
 	hermes    = "hermes"
+	muse      = "muse"
 	posit     = "posit"
 	vscode    = "vscode"      // its own agent: the one of Copilot CLI, which it has too, is "copilot"
 	patchTool = "apply_patch" // how Codex edits, makes and deletes files
@@ -40,7 +41,7 @@ const (
 
 // ownForm holds the agents whose events a program from before their time reads as nothing to
 // check. run.sh asks an earlier version whether it knows them (--knows) before it falls back on it.
-var ownForm = []string{gemini, grok, crush, vscode, posit}
+var ownForm = []string{gemini, grok, crush, vscode, posit, muse}
 
 // foreign reports an agent other than Claude Code: one that gives a hook no file with which
 // to change the PATH of its shells.
@@ -90,6 +91,8 @@ type input struct {
 	Code  string `json:"code"`            // Posit Assistant, with the next one
 	In    string `json:"language"`
 
+	Place string `json:"workdir"` // Muse Code: the same as dir_path
+
 	Named    string `json:"filePath"` // VS Code
 	Patch    string `json:"input"`    // VS Code: what apply_patch is given
 	Replaces []struct {
@@ -137,6 +140,14 @@ func (ev *event) asClaude() {
 		ev.Input.Goes = ev.Input.Goes || bytes.HasPrefix(ev.Response, []byte(`"Command is taking longer than expected and has been moved to background.`))
 		ev.Input.File = ev.inside(ev.Input.File)
 		ev.Cwd = ev.inside(ev.Input.Work)
+	case muse:
+		ev.Input.Goes = ev.Input.Goes || bytes.Contains(ev.Response, []byte(`\"execution_state\":\"background_running\"`))
+		ev.Input.File = ev.inside(ev.Input.Path)
+		ev.Cwd = ev.inside(ev.Input.Place)
+		ev.Tool = cmp.Or(map[string]string{"bash": "Bash", "edit_file": "Edit", "write_file": "Write"}[ev.Tool], ev.Tool)
+		if host.Windows && ev.Tool == "Bash" { // its shell there
+			ev.Tool = powerShell
+		}
 	case gemini:
 		ev.Name = cmp.Or(map[string]string{"BeforeTool": "PreToolUse", "AfterTool": "PostToolUse"}[ev.Name], ev.Name)
 		ev.Input.Goes = ev.Input.Behind

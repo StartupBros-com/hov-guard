@@ -1,0 +1,12 @@
+{
+  "name": "hov-guard",
+  "plugins": [
+    {
+      "name": "hov-guard",
+      "source": {
+        "source": "local",
+        "path": "./plugin"
+      }
+    }
+  ]
+}
