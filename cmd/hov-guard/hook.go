@@ -32,6 +32,7 @@ import (
 type event struct {
 	Name    string `json:"hook_event_name"`
 	Session string `json:"session_id"`
+	ID      string `json:"tool_use_id"`
 	Agent   string `json:"agent_id"` // a helper of that session
 	Tool    string `json:"tool_name"`
 	Cwd     string `json:"cwd"`
@@ -43,7 +44,8 @@ type event struct {
 	Host     string          `json:"harness"`         // the agent, "" for Claude Code
 	Parent   string          `json:"parent_agent_id"` // Copilot CLI
 	approved bool            // agy is told to ask nothing about this command
-	project  string          // the folder it gave, when its terminal is in another (follow)
+	project  string          // the folder it gave, when its terminal is thought to be in another (follow)
+	also     []string        // and where that terminal can be too
 	Mode     string          `json:"permission_mode"`
 	Cut      bool            `json:"toolInputTruncated"` // Grok
 
@@ -151,7 +153,7 @@ func (ev event) copies(out io.Writer) error {
 	if ev.Input.into { // whatever runs there, it did not start now
 		return ev.silent(out)
 	}
-	about := spare.Event{Session: spare.Agent(ev.Session, ev.Agent), Command: ev.command(), Cwd: cmp.Or(ev.Cwd, ev.project), Said: string(ev.Response) + ev.Error,
+	about := spare.Event{Session: spare.Agent(ev.Session, ev.Agent), Command: ev.command(), Cwd: ev.Cwd, Said: string(ev.Response) + ev.Error,
 		Goes: ev.Input.Goes || ev.Tool == "Monitor" || bytes.Contains(ev.Response, []byte(`"backgroundTaskId":"`))}
 	said := make(chan string, 1)
 	go func() {
@@ -254,7 +256,10 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 		d, a = judge()
 	}
 	with := "" // the command with the stand-in put in front, where the shells do not have it
-	if a.Decision == "deny" && (a.Rule == ruleUnchecked || a.Rule == ruleUnread) {
+	later := func() {
+		if a.Decision != "deny" || !req.NoStandIn || a.Rule != ruleUnchecked && a.Rule != ruleUnread {
+			return
+		}
 		if ev.foreign() && !refuses {
 			with = ev.bring()
 		}
@@ -263,11 +268,32 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 			d, a = judge()
 		}
 	}
+	later()
+	end := d.ends.Load()
+	for _, other := range ev.also {
+		if a.Decision == "deny" {
+			break
+		}
+		calls := d.calls.Load()
+		req.Cwd = other
+		d, a = judge()
+		later()
+		if calls {
+			d.calls.Store(true)
+		}
+		if more := d.ends.Load(); end != nil && more != nil {
+			end = &stop{Folders: append(slices.Clone(end.Folders), more.Folders...), Guess: end.Guess || more.Guess}
+		}
+	}
+	if a.Decision == "deny" && len(ev.also) > 0 {
+		a.Message += "\nThe terminal can be in one of these folders, and nothing here tells which: " + strings.Join(append([]string{ev.Cwd}, ev.also...), ", ") +
+			". If you meant another than the one above, begin the command with a cd to the full path of its folder."
+	}
 	if ev.Input.into && a.Rule == ruleUnread { // an answer to a program, and no shell
 		return ev.silent(out)
 	}
 	d.note(a, req.Cwd, "hook")
-	ev.ends(d.ends.Load())
+	ev.ends(end)
 	if a.Decision == "deny" {
 		if ev.Tool == powerShell {
 			a = a.inPowerShell()

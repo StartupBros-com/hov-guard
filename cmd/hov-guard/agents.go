@@ -206,45 +206,68 @@ func (ev event) stays() bool {
 // What VS Code says of a command that still runs, which leaves its terminal to it, and of one
 // that has ended its shell. The next command gets a new terminal, in the folder of the project.
 var (
-	stillRuns = regexp.MustCompile(`running in terminal with ID=|was moved to the background using the ID `)
-	endedIt   = regexp.MustCompile(`(^"|\\n)exit\\n\\nCommand exited with code`)
+	stillRuns = regexp.MustCompile(`(?:running in terminal with ID=|was moved to the background using the ID )[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
+	endedIt   = regexp.MustCompile(`(?:^"|\\n)exit\\n\\nCommand exited with code \d+"$`)
+	edited    = regexp.MustCompile(`^"Note: The user manually edited the command to `)
 )
 
-// follow puts the folder where the terminal is in place of the project's: "" when nobody knows.
+// follow puts the folder where the terminal is in place of the project's, and the others where it
+// can be in also. VS Code does not say whether a command failed, so a cd behind a && may not have run.
 func (ev *event) follow() {
 	if !ev.stays() {
 		return
 	}
 	now, next := filepath.Join(sessionFolder(ev.Session), folderNow), filepath.Join(sessionFolder(ev.Session), folderNext)
+	var end stop
 	if stillRuns.Match(ev.Response) || endedIt.Match(ev.Response) {
 		os.Remove(now)
 		os.Remove(next)
-	} else if ev.Name == "PostToolUse" {
-		os.Rename(next, now)
+	} else if text, err := os.ReadFile(next); err == nil && ev.Name == "PostToolUse" && json.Unmarshal(text, &end) == nil && end.Of == ev.ID {
+		os.Remove(next)
+		end.Guess = end.Guess || edited.Match(ev.Response)
+		if end.Guess {
+			end.Folders = append(end.Folders, ev.Cwd)
+		}
+		var are []string
+		for _, one := range end.Folders {
+			if info, err := os.Stat(one); err == nil && info.IsDir() && !slices.Contains(are, one) {
+				are = append(are, one)
+			}
+		}
+		if end.Folders = are; len(are) == 1 && are[0] == ev.Cwd && !end.Guess {
+			os.Remove(now)
+		} else if text, err := json.Marshal(end); err == nil {
+			os.WriteFile(now, text, 0o600)
+		}
 	}
-	if at, err := os.ReadFile(now); err == nil {
-		ev.project, ev.Cwd = ev.Cwd, string(at)
+	end = stop{}
+	if text, err := os.ReadFile(now); err == nil && json.Unmarshal(text, &end) == nil && len(end.Folders) > 0 {
+		ev.project, ev.Cwd, ev.also = ev.Cwd, end.Folders[0], end.Folders[1:]
 	}
 }
 
-// elsewhere reports a command that names rm or git while the terminal is thought to be in another
-// folder than the project's. VS Code can have started a new one since, so those look for themselves.
+// elsewhere reports a command with an rm, or a git that throws something away, while the terminal
+// is thought to be in another folder than the project's. That can be wrong, and VS Code can have
+// started a new terminal since. So those look for themselves.
 func (ev event) elsewhere() bool {
-	return ev.stays() && ev.project != "" && rmOrGit.MatchString(ev.Input.Command)
+	return ev.stays() && ev.project != "" && throwsAway.MatchString(ev.Input.Command)
 }
 
-var rmOrGit = regexp.MustCompile(`(^|[^\w.-])(rm|git)($|[^\w.-])`)
+var throwsAway = regexp.MustCompile(`(?:^|[^\w.-])(?:rm|git\b[^;&|\n]*\s(?:checkout|switch|restore|reset|clean|stash|rm|worktree|push|branch\s+-\S*[dDf]))(?:$|[^\w.-])`)
 
-// ends notes where a command leaves that terminal, when it is another folder.
-func (ev event) ends(folder *string) {
+// ends notes where a command leaves that terminal, when that is not only where it is.
+func (ev event) ends(end *stop) {
 	if !ev.stays() {
 		return
 	}
 	next := filepath.Join(sessionFolder(ev.Session), folderNext)
-	if folder == nil || *folder == ev.Cwd {
+	if end == nil || len(end.Folders) == 1 && end.Folders[0] == ev.Cwd && len(ev.also) == 0 && !end.Guess {
 		os.Remove(next)
-	} else if os.MkdirAll(filepath.Dir(next), 0o700) == nil {
-		os.WriteFile(next, []byte(*folder), 0o600)
+		return
+	}
+	end.Of = ev.ID
+	if text, err := json.Marshal(end); err == nil && os.MkdirAll(filepath.Dir(next), 0o700) == nil {
+		os.WriteFile(next, text, 0o600)
 	}
 }
 
