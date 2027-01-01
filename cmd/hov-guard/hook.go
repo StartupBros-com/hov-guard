@@ -43,6 +43,7 @@ type event struct {
 	Host     string          `json:"harness"`         // the agent, "" for Claude Code
 	Parent   string          `json:"parent_agent_id"` // Copilot CLI
 	approved bool            // agy is told to ask nothing about this command
+	project  string          // the folder it gave, when its terminal is in another (follow)
 	Mode     string          `json:"permission_mode"`
 	Cut      bool            `json:"toolInputTruncated"` // Grok
 
@@ -62,6 +63,11 @@ func (ev event) wrote() (paths []string) {
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
 		if path := cmp.Or(ev.Input.File, ev.Input.Book); filepath.IsAbs(path) {
 			return []string{path}
+		}
+		for _, one := range ev.Input.Replaces {
+			if filepath.IsAbs(one.File) {
+				paths = append(paths, one.File)
+			}
 		}
 	case patchTool: // a new file is found like one that a command made, and so is the loss of an old one there
 		for _, one := range ev.patch() {
@@ -142,7 +148,10 @@ func (ev event) answer(out io.Writer, r reply) error {
 // copies keeps what Git does not hold (package spare): a copy before the command, and after
 // it a word about what it destroyed. Its own faults stay here.
 func (ev event) copies(out io.Writer) error {
-	about := spare.Event{Session: spare.Agent(ev.Session, ev.Agent), Command: ev.command(), Cwd: ev.Cwd, Said: string(ev.Response) + ev.Error,
+	if ev.Input.into { // whatever runs there, it did not start now
+		return ev.silent(out)
+	}
+	about := spare.Event{Session: spare.Agent(ev.Session, ev.Agent), Command: ev.command(), Cwd: cmp.Or(ev.Cwd, ev.project), Said: string(ev.Response) + ev.Error,
 		Goes: ev.Input.Goes || ev.Tool == "Monitor" || bytes.Contains(ev.Response, []byte(`"backgroundTaskId":"`))}
 	said := make(chan string, 1)
 	go func() {
@@ -253,12 +262,19 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 			d, a = judge()
 		}
 	}
+	if ev.Input.into && a.Rule == ruleUnread { // an answer to a program, and no shell
+		return ev.silent(out)
+	}
 	d.note(a, req.Cwd, "hook")
+	ev.ends(d.ends.Load())
 	if a.Decision == "deny" {
 		if ev.Tool == powerShell {
 			a = a.inPowerShell()
 		}
 		return ev.answer(out, reply{Decision: "deny", Reason: a.Message})
+	}
+	if ev.Input.into {
+		return ev.silent(out)
 	}
 	if refuses {
 		if ev.inWindowsShell() && d.unsure.Load() { // without our line in front, nothing looks at the folder when it runs
@@ -278,7 +294,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 		}
 		return ev.answer(out, r)
 	}
-	if with == "" && d.calls.Load() {
+	if with == "" && (d.calls.Load() || ev.elsewhere()) {
 		with = ev.bring()
 	}
 	if with == "" {
@@ -482,6 +498,9 @@ func tidy(sessions, self string) {
 	for _, entry := range entries {
 		folder := filepath.Join(sessions, entry.Name())
 		info, err := os.Stat(filepath.Join(folder, envNote))
+		if err != nil {
+			info, err = os.Stat(filepath.Join(folder, folderNow))
+		}
 		if err == nil && time.Since(info.ModTime()) > 30*24*time.Hour {
 			os.RemoveAll(folder)
 		} else if to, err := os.Readlink(filepath.Join(folder, links, "rm")); err == nil {

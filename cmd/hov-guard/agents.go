@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -19,7 +20,7 @@ import (
 
 // The plugin also runs in other agents. Codex and Copilot CLI hand its hooks what Claude Code
 // does, or nearly. agy (Antigravity CLI) and Gemini CLI have forms of their own, which are
-// turned into Claude Code's here and back. omp, OpenCode, Pi and Hermes Agent have no hooks but
+// turned into Claude Code's here and back. So has VS Code's own agent, and takes its answer. omp, OpenCode, Pi and Hermes Agent have no hooks but
 // extensions: the plugin's (plugin/hooks/omp.js and its neighbours, plugin/__init__.py) send
 // Claude Code's form and apply the answer.
 
@@ -31,12 +32,13 @@ const (
 	gemini    = "gemini"
 	grok      = "grok"
 	hermes    = "hermes"
+	vscode    = "vscode"      // its own agent: the one of Copilot CLI, which it has too, is "copilot"
 	patchTool = "apply_patch" // how Codex edits, makes and deletes files
 )
 
 // ownForm holds the agents whose events a program from before their time reads as nothing to
 // check. run.sh asks an earlier version whether it knows them (--knows) before it falls back on it.
-var ownForm = []string{gemini, grok, crush}
+var ownForm = []string{gemini, grok, crush, vscode}
 
 // foreign reports an agent other than Claude Code: one that gives a hook no file with which
 // to change the PATH of its shells.
@@ -78,6 +80,13 @@ type input struct {
 	Dir    string `json:"dir_path"`      // Gemini CLI: where this one runs, when that is not the agent's folder
 	Behind bool   `json:"is_background"` // Gemini CLI
 	Work   string `json:"working_dir"`   // Crush: the same as dir_path
+
+	Named    string `json:"filePath"` // VS Code
+	Patch    string `json:"input"`    // VS Code: what apply_patch is given
+	Replaces []struct {
+		File string `json:"filePath"`
+	} `json:"replacements"` // VS Code
+	into bool // VS Code: the command is typed into a terminal where something may be running
 }
 
 func (in *input) UnmarshalJSON(raw []byte) error {
@@ -125,6 +134,84 @@ func (ev *event) asClaude() {
 		case "write_file", "replace":
 			ev.Tool, ev.Input.File = "Write", ev.inside(ev.Input.File)
 		}
+	case vscode:
+		ev.Input.File = ev.Input.Named
+		switch ev.Tool {
+		case "run_in_terminal", "send_to_terminal":
+			ev.Input.into = ev.Tool == "send_to_terminal"
+			ev.Tool = "Bash"
+			if host.Windows {
+				ev.Tool = powerShell
+			}
+			ev.Input.Goes = ev.Input.Mode == "async" || stillRuns.Match(ev.Response)
+			ev.follow()
+		case patchTool:
+			ev.Input.Command = ev.Input.Patch
+		case "create_file", "insert_edit_into_file", "replace_string_in_file":
+			ev.Tool = "Write"
+		case "multi_replace_string_in_file":
+			ev.Tool = "MultiEdit"
+		case "edit_notebook_file":
+			ev.Tool = "NotebookEdit"
+		}
+	}
+}
+
+// VS Code's own agent keeps one terminal for the commands of a chat, which stays in the folder
+// that a command went to. A hook is only told the folder of the project. So the hook before a
+// command notes the folder that the command ends in (ends), and the one after it that it ran.
+const (
+	folderNow  = "folder"
+	folderNext = "folder-next"
+)
+
+// stays reports a command that runs in that terminal.
+func (ev event) stays() bool {
+	return ev.Host == vscode && ev.Tool == "Bash" && ev.Input.Mode != "async" && !ev.Input.into && sessionFolder(ev.Session) != ""
+}
+
+// What VS Code says of a command that still runs, which leaves its terminal to it, and of one
+// that has ended its shell. The next command gets a new terminal, in the folder of the project.
+var (
+	stillRuns = regexp.MustCompile(`running in terminal with ID=|was moved to the background using the ID `)
+	endedIt   = regexp.MustCompile(`(^"|\\n)exit\\n\\nCommand exited with code`)
+)
+
+// follow puts the folder where the terminal is in place of the project's: "" when nobody knows.
+func (ev *event) follow() {
+	if !ev.stays() {
+		return
+	}
+	now, next := filepath.Join(sessionFolder(ev.Session), folderNow), filepath.Join(sessionFolder(ev.Session), folderNext)
+	if stillRuns.Match(ev.Response) || endedIt.Match(ev.Response) {
+		os.Remove(now)
+		os.Remove(next)
+	} else if ev.Name == "PostToolUse" {
+		os.Rename(next, now)
+	}
+	if at, err := os.ReadFile(now); err == nil {
+		ev.project, ev.Cwd = ev.Cwd, string(at)
+	}
+}
+
+// elsewhere reports a command that names rm or git while the terminal is thought to be in another
+// folder than the project's. VS Code can have started a new one since, so those look for themselves.
+func (ev event) elsewhere() bool {
+	return ev.stays() && ev.project != "" && rmOrGit.MatchString(ev.Input.Command)
+}
+
+var rmOrGit = regexp.MustCompile(`(^|[^\w.-])(rm|git)($|[^\w.-])`)
+
+// ends notes where a command leaves that terminal, when it is another folder.
+func (ev event) ends(folder *string) {
+	if !ev.stays() {
+		return
+	}
+	next := filepath.Join(sessionFolder(ev.Session), folderNext)
+	if folder == nil || *folder == ev.Cwd {
+		os.Remove(next)
+	} else if os.MkdirAll(filepath.Dir(next), 0o700) == nil {
+		os.WriteFile(next, []byte(*folder), 0o600)
 	}
 }
 
@@ -309,7 +396,7 @@ func sharedFolder() string {
 // against the user's own rules only while every word of it is plain, which "$PATH" is not.
 func (ev event) bring() string {
 	command, bin := ev.Input.Command, sharedFolder()
-	if ev.Tool != "Bash" && ev.Tool != "Monitor" || bin == "" || os.Getenv("HOV_GUARD_RM") == "off" || movesRm(command) || standIns(bin) != nil {
+	if ev.Tool != "Bash" && ev.Tool != "Monitor" || ev.Input.into || bin == "" || os.Getenv("HOV_GUARD_RM") == "off" || movesRm(command) || standIns(bin) != nil {
 		return ""
 	}
 	if real, err := filepath.EvalSymlinks(filepath.Join(bin, "rm")); err != nil || !isThisProgram(real) {
@@ -343,6 +430,10 @@ func (ev event) front(bin, command string) string {
 			return load + " || exit\n"
 		}
 		return load + " && "
+	case vscode: // whose terminal keeps its PATH, and that file adds to it once
+		if filepath.Base(os.Getenv("SHELL")) != "fish" {
+			return load + "; "
+		}
 	}
 	return "export PATH=" + quoted(bin) + ":\"$PATH\"\n"
 }

@@ -31,6 +31,25 @@ cat >"$at/hooks/run.sh.$$" <<'END_OF_FILE' && mv -f "$at/hooks/run.sh.$$" "$at/h
 # --after is the hook after a command: it tells what the command took, and never downloads.
 # A second word names the agent, for the ones that do not run the hooks of Claude Code, or the
 # PowerShell tool.
+case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
+  # Some agents run the hooks of a plugin that is installed in another one, and name no data folder:
+  # VS Code's own agent and Cursor. VS Code runs every hook for every tool, so what is not for
+  # this one goes.
+  export CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
+  if [ "$1" = --hook ]; then
+    input=$(cat)
+    case ${2-}:$input in
+      :*'"tool_name":"run_in_terminal"'* | :*'"tool_name":"send_to_terminal"'* | :*'"tool_name":"apply_patch"'*) set -- "$1" vscode ;;
+      :*'"tool_name":"Bash"'* | :*'"tool_name": "Bash"'* | powershell:*'"tool_name":"PowerShell"'*) ;;
+      *) exit 0 ;;
+    esac
+    printf '%s' "$input" | sh "$0" "$@"
+    exit
+  fi
+  set -- "$1" vscode
+  ;;
+esac
+vscode="disable hov-guard under Agent Plugins in VS Code's Extensions view"
 if [ "${2-}" = agy ]; then
   # agy lets a command through when its hook fails, so this always answers. It names no data
   # folder; one that is set comes from another agent that agy was started in.
@@ -46,13 +65,13 @@ if [ "${2-}" = agy ]; then
   fi
   exit 0
 fi
-case ${2-} in gemini | crush) # which name no data folder either
+case ${2-} in gemini | crush | vscode) # which name no data folder either
   unset PLUGIN_DATA COPILOT_PLUGIN_DATA GROK_PLUGIN_DATA
   export HOV_GUARD_AGENT="$2" CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
   [ "$1" = --hook ] || exec sh "$0" "$1"
   ;;
 esac
-case ${2-} in powershell | gemini | crush)
+case ${2-} in powershell | gemini | crush | vscode)
   # A failure of this hook does not block, as it does for Bash in Claude Code: on Windows without
   # Git Bash it can never start, and Gemini CLI lets the command through. Where it does start, a
   # check that breaks or hangs says no itself.
@@ -60,6 +79,7 @@ case ${2-} in powershell | gemini | crush)
   case $2 in
     gemini) off='gemini extensions disable hov-guard' ;;
     crush) off='crush plugin uninstall StartupBros-com/hov-guard' ;;
+    vscode) off=$vscode ;;
   esac
   [ ! -x /usr/bin/timeout ] || limit='/usr/bin/timeout 25' # hooks.json gives up after 30
   code=0
@@ -106,7 +126,7 @@ older() { # the program an earlier version of the plugin left here
     [ ! -x "$earlier" ] || found=$earlier
   done
   [ -n "$found" ] || return 1
-  case $agent in gemini | grok | crush) # one from before it knew this agent lets everything through
+  case $agent in gemini | grok | crush | vscode) # one from before it knew this agent lets everything through
     "$found" --knows "$agent" </dev/null >/dev/null 2>&1 || return 1 ;;
   esac
   program=$found
@@ -142,6 +162,7 @@ case $agent in
   hermes) off=$off'hermes plugins disable hov-guard' ;;
   omp) off=$off"omp plugin uninstall hov-guard@$market" ;;
   opencode) off="${off}take hov-guard out of the plugin list in ~/.config/opencode/opencode.json" ;;
+  vscode) off=$off$vscode ;;
   pi) off=$off'pi remove git:github.com/StartupBros-com/hov-guard@stable' ;;
   *) off=$off"claude plugin disable hov-guard@$market" ;;
 esac
@@ -178,9 +199,9 @@ fetch() { # seconds it may take
   rm -f "$new"
   [ -x "$program" ]
 }
-deletes() { # what the agent typed looks like a delete; its description of the command is not read
+deletes() { # what the agent typed looks like a delete; its words about the command are not read
   typed=${input#*'"tool_input"'}
-  printf '%s' "${typed#*'"CommandLine"'}" | sed -E 's/"description": *"(\\.|[^"\\])*"//g' |
+  printf '%s' "${typed#*'"CommandLine"'}" | sed -E 's/"(description|explanation|goal)": *"(\\.|[^"\\])*"//g' |
     grep -Eiq '(^|[^a-z0-9_]|\\[nrt])(rm|dd|mkfs[a-z0-9.]*|[sc]?fdisk|sgdisk|parted|blkdiscard|deletion|pg_dropcluster|no-backup|shred|wipefs|truncate|rmtree|rmsync|[lpv][gv]remove|(delete|destroy|drop|purge|prune|remove|reset|clean|terminate|uninstall|flush)[a-z]*|down|rb|push|checkout|restore|(terraform|tofu|pulumi)[^;&|]* (apply|up)|repo edit|(rmdir|rd|del|erase) [^;&|]*/[sq]|(rmdir|rd|del|erase|ri) ([^;&|]* )?-r[a-z]*|(clear|format|initialize)-(disk|volume)|diskpart)([^a-z0-9_]|$)|>[^;&|]*(\.ssh/|/dev/([shv]d|xvd|nvme|disk|mapper))'
 }
 

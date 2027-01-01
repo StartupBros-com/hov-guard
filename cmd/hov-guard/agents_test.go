@@ -323,6 +323,134 @@ func TestCopilot(t *testing.T) {
 	}
 }
 
+// VS Code's own agent keeps one terminal, and tells a hook only the folder of the project.
+func TestVSCode(t *testing.T) {
+	if host.Windows {
+		t.Skip("its terminal is PowerShell there")
+	}
+	p, repo := install(t), someRepository(t)
+	scripts(t, repo)
+	code, project := "HOV_GUARD_AGENT=vscode", repo
+	send := func(mode, name, tool string, input map[string]any, response string) string {
+		return p.in(mode, map[string]any{"hook_event_name": name, "session_id": "s-1", "cwd": project, "tool_name": tool, "tool_input": input, "tool_response": response}, code)
+	}
+	before := func(command string, more ...string) string {
+		input := map[string]any{"command": command, "explanation": "tidy", "mode": "sync"}
+		for i := 0; i < len(more); i += 2 {
+			input[more[i]] = more[i+1]
+		}
+		return send("--hook", "PreToolUse", "run_in_terminal", input, "")
+	}
+	after := func(command, response string) string {
+		return send("--hook", "PostToolUse", "run_in_terminal", map[string]any{"command": command, "explanation": "tidy", "mode": "sync"}, response)
+	}
+	denied := func(got string) bool {
+		return got != "" && strings.Contains(got, `"permissionDecision":"deny"`)
+	}
+	if got := send("--session-start", "SessionStart", "", nil, ""); got != "" {
+		t.Errorf("session start: %q", got)
+	}
+	if got := before("terraform destroy"); !denied(got) {
+		t.Errorf("terraform destroy: %s", got)
+	}
+	if got := before("ls -la"); got != "" {
+		t.Errorf("ls: %q", got)
+	}
+	const typed = "sh clean.sh x"
+	got := before(typed)
+	if strings.Contains(got, "permissionDecision") {
+		t.Errorf("decided on a command that may run: %s", got)
+	}
+	front, _ := strings.CutSuffix(said(t, got, "hookSpecificOutput", "updatedInput", "command"), " "+typed) // one line, which its terminal shows better
+	p.reaches(front+"\n"+typed, typed)
+	if said(t, got, "hookSpecificOutput", "updatedInput", "explanation") != "tidy" { // it holds the input against the tool's schema
+		t.Errorf("the rest of the input: %s", got)
+	}
+
+	// The folder that the terminal is in.
+	project = "/"
+	const wipe = "rm -rf usr"
+	if got := before(wipe); !denied(got) {
+		t.Errorf("%s in the project: %s", wipe, got)
+	}
+	before("cd dev")
+	if got := before(wipe); !denied(got) {
+		t.Errorf("%s after a cd that never ran: %s", wipe, got)
+	}
+	before("cd dev")
+	after("cd dev", "")
+	if got := before(wipe, "mode", "async"); !denied(got) { // which gets a terminal of its own
+		t.Errorf("%s in the background: %s", wipe, got)
+	}
+	if got := before(wipe); denied(got) {
+		t.Errorf("%s in dev: %s", wipe, got)
+	}
+	before("cd ..")
+	after("cd ..", "")
+	if got := before(wipe); !denied(got) {
+		t.Errorf("%s back in the project: %s", wipe, got)
+	}
+	before(`cd "$(cat where)"`)
+	after(`cd "$(cat where)"`, "")
+	if got := before("rm -rf dist"); !strings.Contains(got, "path.sh") {
+		t.Errorf("rm -rf dist in a folder that is not known: %s", got)
+	}
+	for _, said := range []string{"Command is now running in terminal with ID=0", "Note: This terminal execution was moved to the background using the ID 0\n", "one\nexit\n\nCommand exited with code 3"} {
+		before("cd /dev")
+		after("cd /dev", "")
+		if got := before("rm -rf usr"); denied(got) || !strings.Contains(got, "path.sh") { // it could be a new terminal all the same
+			t.Errorf("%s in /dev: %s", wipe, got)
+		}
+		before("sleep 99")
+		after("sleep 99", said)
+		if got := before(wipe); !denied(got) {
+			t.Errorf("%s in a new terminal: %s", wipe, got)
+		}
+	}
+	project = repo
+
+	// A file that Git does not hold, and a copy of it.
+	before("rm .env")
+	if err := os.Remove(filepath.Join(repo, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if told := after("rm .env", ""); !strings.Contains(told, ".env") {
+		t.Errorf("after rm .env: %q", told)
+	}
+
+	into := func(text string) string {
+		return send("--hook", "PreToolUse", "send_to_terminal", map[string]any{"id": "0", "command": text}, "")
+	}
+	if got := into("rm -rf /usr"); !denied(got) {
+		t.Errorf("typed into a terminal: %s", got)
+	}
+	for _, text := range []string{"y", "", "it's", typed} { // a line in front could end up in a program
+		if got := into(text); got != "" {
+			t.Errorf("%q typed into a terminal: %s", text, got)
+		}
+	}
+	patch := "*** Begin Patch\n*** Delete File: " + filepath.Join(repo, "src") + "\n*** End Patch\n"
+	if got := send("--hook", "PreToolUse", "apply_patch", map[string]any{"input": patch, "explanation": "tidy"}, ""); strings.Contains(got, "updatedInput") {
+		t.Errorf("a patch: %s", got)
+	}
+}
+
+func TestVSCodeFiles(t *testing.T) {
+	t.Setenv("HOV_GUARD_AGENT", vscode)
+	for text, want := range map[string]string{
+		`"create_file", "tool_input": {"filePath": "/a/b"}`:                                                        "/a/b",
+		`"replace_string_in_file", "tool_input": {"filePath": "/a/b"}`:                                             "/a/b",
+		`"multi_replace_string_in_file", "tool_input": {"replacements": [{"filePath": "/a"}, {"filePath": "/b"}]}`: "/a /b",
+		`"edit_notebook_file", "tool_input": {"filePath": "/a/b"}`:                                                 "/a/b",
+		`"read_file", "tool_input": {"filePath": "/a/b"}`:                                                          "",
+	} {
+		ev, err := readEvent(strings.NewReader(`{"hook_event_name": "PostToolUse", "tool_name": ` + text + `}`))
+		if got := strings.Join(ev.wrote(), " "); err != nil || got != want && !host.Windows {
+			t.Errorf("%s: wrote %q, %v", text, got, err)
+		}
+	}
+}
+
 func TestCopilotInBackground(t *testing.T) {
 	t.Setenv("CLAUDE_PLUGIN_DATA", "/data")
 	t.Setenv("COPILOT_PLUGIN_DATA", "/data")

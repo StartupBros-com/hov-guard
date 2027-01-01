@@ -136,6 +136,7 @@ type decider struct {
 	saves    atomic.Bool              // and one that keeps settings for good, PATH maybe
 	unsure   atomic.Bool              // it deletes a folder that the text does not tell
 	missing  atomic.Bool              // a shell is given a script that cannot be read
+	ends     atomic.Pointer[string]   // the folder the shell is in after it, "" when that cannot be told
 	blind    atomic.Bool              // code runs that is not written in the command, see unseen.go
 	wrote    map[string][]string      // the files the command has written out itself, and what may be in them
 	codeRead atomic.Int64             // how much code and SQL has been read from files
@@ -265,6 +266,11 @@ func (d *decider) decide(req request) answer {
 			d.removes(running{name: "powershell", cwd: sh.cwd}, req.Removes)
 		} else {
 			d.script(req.Command, sh)
+			end := ""
+			if sh.cwd != "" {
+				end = cmp.Or(sh.named, sh.cwd)
+			}
+			d.ends.Store(&end)
 		}
 		d.ruledText(d.unread)
 		if d.unread != "" && (d.unseen || uncoveredIn(d.unread)) {
