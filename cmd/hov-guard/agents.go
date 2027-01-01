@@ -86,7 +86,11 @@ type input struct {
 	Replaces []struct {
 		File string `json:"filePath"`
 	} `json:"replacements"` // VS Code
-	into bool // VS Code: the command is typed into a terminal where something may be running
+	Task struct {
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+	} `json:"task"` // VS Code
+	into bool // VS Code: a task, or a text for a terminal where something may be running
 }
 
 func (in *input) UnmarshalJSON(raw []byte) error {
@@ -145,6 +149,14 @@ func (ev *event) asClaude() {
 			}
 			ev.Input.Goes = ev.Input.Mode == "async" || stillRuns.Match(ev.Response)
 			ev.follow()
+		case "create_and_run_task":
+			ev.Tool, ev.Input.into, ev.Input.Command = "Bash", true, ev.Input.Task.Command
+			for _, arg := range ev.Input.Task.Args {
+				if strings.ContainsAny(arg, " \t\n") {
+					arg = quoted(arg)
+				}
+				ev.Input.Command += " " + arg
+			}
 		case patchTool:
 			ev.Input.Command = ev.Input.Patch
 		case "create_file", "insert_edit_into_file", "replace_string_in_file":

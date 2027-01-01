@@ -13,7 +13,7 @@ case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
   if [ "$1" = --hook ]; then
     input=$(cat)
     case ${2-}:$input in
-      :*'"tool_name":"run_in_terminal"'* | :*'"tool_name":"send_to_terminal"'* | :*'"tool_name":"apply_patch"'*) set -- "$1" vscode ;;
+      :*'"tool_name":"run_in_terminal"'* | :*'"tool_name":"send_to_terminal"'* | :*'"tool_name":"create_and_run_task"'* | :*'"tool_name":"apply_patch"'*) set -- "$1" vscode ;;
       :*'"tool_name":"Bash"'* | :*'"tool_name": "Bash"'* | powershell:*'"tool_name":"PowerShell"'*) ;;
       *) exit 0 ;;
     esac
@@ -23,7 +23,7 @@ case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
   set -- "$1" vscode
   ;;
 esac
-vscode="disable hov-guard under Agent Plugins in VS Code's Extensions view"
+vscode="in VS Code's Command Palette, choose Chat: Open Customizations, then Plugins, hov-guard, Disable Globally"
 if [ "${2-}" = agy ]; then
   # agy lets a command through when its hook fails, so this always answers. It names no data
   # folder; one that is set comes from another agent that agy was started in.

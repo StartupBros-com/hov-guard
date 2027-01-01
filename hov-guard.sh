@@ -3,7 +3,7 @@
 hov_guard() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard" system machine had=
   local at="$data/crush"
-  local version=0.1.33
+  local version=0.1.34
   [ ! -r "$at/VERSION" ] || read -r had <"$at/VERSION"
   if [ "$had" != "$version" ]; then
     mkdir -p "$at/hooks" && unpack "$at" || {
@@ -39,7 +39,7 @@ case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
   if [ "$1" = --hook ]; then
     input=$(cat)
     case ${2-}:$input in
-      :*'"tool_name":"run_in_terminal"'* | :*'"tool_name":"send_to_terminal"'* | :*'"tool_name":"apply_patch"'*) set -- "$1" vscode ;;
+      :*'"tool_name":"run_in_terminal"'* | :*'"tool_name":"send_to_terminal"'* | :*'"tool_name":"create_and_run_task"'* | :*'"tool_name":"apply_patch"'*) set -- "$1" vscode ;;
       :*'"tool_name":"Bash"'* | :*'"tool_name": "Bash"'* | powershell:*'"tool_name":"PowerShell"'*) ;;
       *) exit 0 ;;
     esac
@@ -49,7 +49,7 @@ case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
   set -- "$1" vscode
   ;;
 esac
-vscode="disable hov-guard under Agent Plugins in VS Code's Extensions view"
+vscode="in VS Code's Command Palette, choose Chat: Open Customizations, then Plugins, hov-guard, Disable Globally"
 if [ "${2-}" = agy ]; then
   # agy lets a command through when its hook fails, so this always answers. It names no data
   # folder; one that is set comes from another agent that agy was started in.
@@ -238,14 +238,14 @@ printf '%s' "$input" | "$program" "$mode"
 END_OF_FILE
 cat >"$at/hooks/programs.sha256.$$" <<'END_OF_FILE' && mv -f "$at/hooks/programs.sha256.$$" "$at/hooks/programs.sha256" || return 1
 # Built by release/build.sh. CI builds them again before it publishes them.
-5c0c979de0cb4c8f3183724a9c78118020ba76f7793e69fb09283822c1be9af9  hov-guard-darwin-amd64
-68a7d925f9baa74ed242928f1ef0c6d3b251d973b95fe5aefae5e9654259d875  hov-guard-darwin-arm64
-a8b98526e6521e16d7ce55a712b4a8d0a0f73d2e3ea3630aa1a3320d13c9318c  hov-guard-linux-amd64
-a3c564f9a7d0d4d7dd45dc6015cedc844b835f740951679151cdcbf09e72b601  hov-guard-linux-arm64
-71d9775364ddbde9d76c22f64c1f170db1317fd1819972a50304ba201e0b612d  hov-guard-windows-amd64
+80ab4a9ad901fac644f57a343fd8fd8b5f858f972dcd6048f3acaa22a5b3479a  hov-guard-darwin-amd64
+b16fe572d999fefd53a41f4b4b676c9257293d6b35a388db4697c29dfa2831d0  hov-guard-darwin-arm64
+cbd3f7d37e410af77b9db92f3a845c4d7c2b8bc2b10e396a38c43e5463c5a127  hov-guard-linux-amd64
+174f3ad2db03007eba84f9a99603df8bffd2e7dd415d9260b772598ee19f8522  hov-guard-linux-arm64
+e07a927c390574f14c19c7d4060ade5b6623233bfdfa003d2ebe137b7bd48ffd  hov-guard-windows-amd64
 END_OF_FILE
 cat >"$at/VERSION.$$" <<'END_OF_FILE' && mv -f "$at/VERSION.$$" "$at/VERSION" || return 1
-0.1.33
+0.1.34
 END_OF_FILE
 }
 hov_guard

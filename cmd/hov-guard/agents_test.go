@@ -410,12 +410,15 @@ func TestVSCode(t *testing.T) {
 	project = repo
 
 	// A file that Git does not hold, and a copy of it.
-	before("rm .env")
+	patch := map[string]any{"input": "*** Begin Patch\n*** Delete File: " + filepath.Join(repo, ".env") + "\n*** End Patch\n", "explanation": "tidy"}
+	if got := send("--hook", "PreToolUse", "apply_patch", patch, ""); got != "" {
+		t.Errorf("a patch: %s", got)
+	}
 	if err := os.Remove(filepath.Join(repo, ".env")); err != nil {
 		t.Fatal(err)
 	}
-	if told := after("rm .env", ""); !strings.Contains(told, ".env") {
-		t.Errorf("after rm .env: %q", told)
+	if told := send("--hook", "PostToolUse", "apply_patch", patch, ""); !strings.Contains(told, ".env") {
+		t.Errorf("after a patch that deleted .env: %q", told)
 	}
 
 	into := func(text string) string {
@@ -429,9 +432,14 @@ func TestVSCode(t *testing.T) {
 			t.Errorf("%q typed into a terminal: %s", text, got)
 		}
 	}
-	patch := "*** Begin Patch\n*** Delete File: " + filepath.Join(repo, "src") + "\n*** End Patch\n"
-	if got := send("--hook", "PreToolUse", "apply_patch", map[string]any{"input": patch, "explanation": "tidy"}, ""); strings.Contains(got, "updatedInput") {
-		t.Errorf("a patch: %s", got)
+	task := func(command string, args ...string) string {
+		return send("--hook", "PreToolUse", "create_and_run_task", map[string]any{"workspaceFolder": repo, "task": map[string]any{"label": "x", "type": "shell", "command": command, "args": args}}, "")
+	}
+	if got := task("rm", "-rf", "/usr"); !denied(got) {
+		t.Errorf("a task: %s", got)
+	}
+	if got := task("npm", "run", "build") + task(typed); got != "" {
+		t.Errorf("a task that builds: %s", got)
 	}
 }
 

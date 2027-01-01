@@ -183,8 +183,8 @@ check 'VS Code: once' 'exit 0' "$(code with-code empty --hook "$(terminal ls)" p
 check 'VS Code: a tool that runs nothing is not held up' 'exit 0 exit 0' "$(code with-code empty --hook "$(terminal 'rm -rf x' read_file)") $(code no-code empty --hook "$(terminal 'rm -rf x' create_file)")"
 check 'VS Code: after a command too' $'--hook: {"a":7}\nexit 0' "$(code with-code empty --after '{"a":7}')"
 check 'VS Code: with no program a harmless command runs' 'exit 0' "$(code no-code empty --hook "$(terminal 'git status')")"
-check 'VS Code: and one that looks like a delete is refused' "hov-guard under Agent Plugins in VS Code's Extensions view exit 2" \
-  "$(code no-code empty --hook "$(terminal 'rm -rf x')" | tee "$tmp/refusal" | grep -o "hov-guard under.*view") $(tail -n 1 "$tmp/refusal")"
+check 'VS Code: and one that looks like a delete is refused' 'Plugins, hov-guard, Disable Globally exit 2' \
+  "$(code no-code empty --hook "$(terminal 'rm -rf x')" | tee "$tmp/refusal" | grep -o 'Plugins, hov-guard.*') $(tail -n 1 "$tmp/refusal")"
 check 'an agent like Claude Code with no data folder is checked too' "--hook: $(typed ls)"$'\nexit 0' "$(code with-code empty --hook "$(typed ls)")"
 printf '#!/bin/sh\nexit 1\n' >"$tmp/with-code/hov-guard/$version-$os-$arch/hov-guard$exe"
 check 'VS Code: a check that breaks refuses the command' 'the check itself failed exit 2' \
