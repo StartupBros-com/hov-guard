@@ -170,7 +170,7 @@ allow = ["Bash(make *)", "Bash(. /home/user/.grok/plugin-data/user/1f0c2d3e/hov-
 }
 ```
 
-<a id="posit-assistant-and-scripts"></a>**Posit Assistant and scripts.** There a plugin can only refuse a command, so the folder with our `rm`, `git` and the others has to come from you. Add it to `~/.posit/assistant/settings.json`, next to what is there, and start a new session:
+<a id="posit-assistant-and-scripts"></a>**Posit Assistant and scripts.** There a plugin can only refuse a command, so the folder with our `rm`, `git` and the others has to come from you. Add it to `~/.posit/assistant/settings.json`, next to what is there. It counts from the next command:
 
 ```json
 "env": {

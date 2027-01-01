@@ -184,6 +184,8 @@ check 'Posit: its hooks are for no other agent' 'exit 0 exit 0' "$(posit data em
 check 'Posit: with no program one that looks like a delete is refused' 'press Ctrl+G in Posit Assistant and disable hov-guard exit 2' \
   "$(posit none/$theirs empty --hook "$(typed 'rm -rf x')" posit | tee "$tmp/refusal" | turnoff) $(tail -n 1 "$tmp/refusal")"
 printf '#!/bin/sh\nexit 1\n' >"$tmp/$theirs/$version-$os-$arch/hov-guard$exe"
+r='{"tool_name":"executeCode","tool_input":{"code":"unlink(\"~\", recursive=TRUE)"}}'
+check 'Posit: and so is R code that looks like one' 'exit 2' "$(posit none/$theirs empty --hook "$r" posit | tail -n 1)"
 check 'Posit: a check that breaks refuses the command' 'the check itself failed exit 2' \
   "$(posit $theirs release --hook "$(typed ls)" posit | grep -o 'the check itself failed\|^exit 2' | xargs)"
 
