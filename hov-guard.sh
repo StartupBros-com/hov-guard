@@ -3,7 +3,7 @@
 hov_guard() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard" system machine had=
   local at="$data/crush"
-  local version=0.1.33
+  local version=0.1.34
   [ ! -r "$at/VERSION" ] || read -r had <"$at/VERSION"
   if [ "$had" != "$version" ]; then
     mkdir -p "$at/hooks" && unpack "$at" || {
@@ -31,6 +31,24 @@ cat >"$at/hooks/run.sh.$$" <<'END_OF_FILE' && mv -f "$at/hooks/run.sh.$$" "$at/h
 # --after is the hook after a command: it tells what the command took, and never downloads.
 # A second word names the agent, for the ones that do not run the hooks of Claude Code, or the
 # PowerShell tool.
+case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
+  # VS Code's own agent runs the hooks of a plugin that is installed in Copilot CLI, and names no
+  # data folder. It runs every hook for every tool, so what is not for this one goes.
+  export CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
+  if [ "$1" = --hook ]; then
+    input=$(cat)
+    case ${2-}:$input in
+      :*'"tool_name":"run_in_terminal"'* | :*'"tool_name":"send_to_terminal"'* | :*'"tool_name":"create_and_run_task"'* | :*'"tool_name":"apply_patch"'*) set -- "$1" vscode ;;
+      :*'"tool_name":"Bash"'* | :*'"tool_name": "Bash"'* | powershell:*'"tool_name":"PowerShell"'*) ;;
+      *) exit 0 ;;
+    esac
+    printf '%s' "$input" | sh "$0" "$@"
+    exit
+  fi
+  set -- "$1" vscode
+  ;;
+esac
+vscode="in VS Code's Command Palette, choose Chat: Open Customizations, then Plugins, hov-guard, Disable Globally"
 if [ "${2-}" = agy ]; then
   # agy lets a command through when its hook fails, so this always answers. It names no data
   # folder; one that is set comes from another agent that agy was started in.
@@ -46,13 +64,13 @@ if [ "${2-}" = agy ]; then
   fi
   exit 0
 fi
-case ${2-} in gemini | crush) # which name no data folder either
+case ${2-} in gemini | crush | vscode) # which name no data folder either
   unset PLUGIN_DATA COPILOT_PLUGIN_DATA GROK_PLUGIN_DATA
   export HOV_GUARD_AGENT="$2" CLAUDE_PLUGIN_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard"
   [ "$1" = --hook ] || exec sh "$0" "$1"
   ;;
 esac
-case ${2-} in powershell | gemini | crush)
+case ${2-} in powershell | gemini | crush | vscode)
   # A failure of this hook does not block, as it does for Bash in Claude Code: on Windows without
   # Git Bash it can never start, and Gemini CLI lets the command through. Where it does start, a
   # check that breaks or hangs says no itself.
@@ -60,6 +78,7 @@ case ${2-} in powershell | gemini | crush)
   case $2 in
     gemini) off='gemini extensions disable hov-guard' ;;
     crush) off='crush plugin uninstall StartupBros-com/hov-guard' ;;
+    vscode) off=$vscode ;;
   esac
   [ ! -x /usr/bin/timeout ] || limit='/usr/bin/timeout 25' # hooks.json gives up after 30
   code=0
@@ -106,7 +125,7 @@ older() { # the program an earlier version of the plugin left here
     [ ! -x "$earlier" ] || found=$earlier
   done
   [ -n "$found" ] || return 1
-  case $agent in gemini | grok | crush) # one from before it knew this agent lets everything through
+  case $agent in gemini | grok | crush | vscode) # one from before it knew this agent lets everything through
     "$found" --knows "$agent" </dev/null >/dev/null 2>&1 || return 1 ;;
   esac
   program=$found
@@ -142,6 +161,7 @@ case $agent in
   hermes) off=$off'hermes plugins disable hov-guard' ;;
   omp) off=$off"omp plugin uninstall hov-guard@$market" ;;
   opencode) off="${off}take hov-guard out of the plugin list in ~/.config/opencode/opencode.json" ;;
+  vscode) off=$off$vscode ;;
   pi) off=$off'pi remove git:github.com/StartupBros-com/hov-guard@stable' ;;
   *) off=$off"claude plugin disable hov-guard@$market" ;;
 esac
@@ -178,9 +198,9 @@ fetch() { # seconds it may take
   rm -f "$new"
   [ -x "$program" ]
 }
-deletes() { # what the agent typed looks like a delete; its description of the command is not read
+deletes() { # what the agent typed looks like a delete; its words about the command are not read
   typed=${input#*'"tool_input"'}
-  printf '%s' "${typed#*'"CommandLine"'}" | sed -E 's/"description": *"(\\.|[^"\\])*"//g' |
+  printf '%s' "${typed#*'"CommandLine"'}" | sed -E 's/"(description|explanation|goal)": *"(\\.|[^"\\])*"//g' |
     grep -Eiq '(^|[^a-z0-9_]|\\[nrt])(rm|dd|mkfs[a-z0-9.]*|[sc]?fdisk|sgdisk|parted|blkdiscard|deletion|pg_dropcluster|no-backup|shred|wipefs|truncate|rmtree|rmsync|[lpv][gv]remove|(delete|destroy|drop|purge|prune|remove|reset|clean|terminate|uninstall|flush)[a-z]*|down|rb|push|checkout|restore|(terraform|tofu|pulumi)[^;&|]* (apply|up)|repo edit|(rmdir|rd|del|erase) [^;&|]*/[sq]|(rmdir|rd|del|erase|ri) ([^;&|]* )?-r[a-z]*|(clear|format|initialize)-(disk|volume)|diskpart)([^a-z0-9_]|$)|>[^;&|]*(\.ssh/|/dev/([shv]d|xvd|nvme|disk|mapper))'
 }
 
@@ -217,14 +237,14 @@ printf '%s' "$input" | "$program" "$mode"
 END_OF_FILE
 cat >"$at/hooks/programs.sha256.$$" <<'END_OF_FILE' && mv -f "$at/hooks/programs.sha256.$$" "$at/hooks/programs.sha256" || return 1
 # Built by release/build.sh. CI builds them again before it publishes them.
-5c0c979de0cb4c8f3183724a9c78118020ba76f7793e69fb09283822c1be9af9  hov-guard-darwin-amd64
-68a7d925f9baa74ed242928f1ef0c6d3b251d973b95fe5aefae5e9654259d875  hov-guard-darwin-arm64
-a8b98526e6521e16d7ce55a712b4a8d0a0f73d2e3ea3630aa1a3320d13c9318c  hov-guard-linux-amd64
-a3c564f9a7d0d4d7dd45dc6015cedc844b835f740951679151cdcbf09e72b601  hov-guard-linux-arm64
-71d9775364ddbde9d76c22f64c1f170db1317fd1819972a50304ba201e0b612d  hov-guard-windows-amd64
+4b0327db388cae869775e818dc20c6507f50865d09a1eea0aa6f15201778d1d1  hov-guard-darwin-amd64
+45981485b30fa312f9ff2c05af2c8ffc86072c4b6952d2239686049d1bec3e54  hov-guard-darwin-arm64
+26b7f492af6773f1d3d0be40569588bf13ceb373a1d02efdd68204e8adb4a06a  hov-guard-linux-amd64
+87cafb67ac8c17245c46853dbafefcf1fda7db1e504bc995166ac66cf32de295  hov-guard-linux-arm64
+40978176d886b82c9fd9e8add9a4c66c74ad2ea8588e32701f9232d59d2589f1  hov-guard-windows-amd64
 END_OF_FILE
 cat >"$at/VERSION.$$" <<'END_OF_FILE' && mv -f "$at/VERSION.$$" "$at/VERSION" || return 1
-0.1.33
+0.1.34
 END_OF_FILE
 }
 hov_guard

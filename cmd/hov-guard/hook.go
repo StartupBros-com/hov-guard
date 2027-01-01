@@ -32,6 +32,7 @@ import (
 type event struct {
 	Name    string `json:"hook_event_name"`
 	Session string `json:"session_id"`
+	ID      string `json:"tool_use_id"`
 	Agent   string `json:"agent_id"` // a helper of that session
 	Tool    string `json:"tool_name"`
 	Cwd     string `json:"cwd"`
@@ -43,6 +44,8 @@ type event struct {
 	Host     string          `json:"harness"`         // the agent, "" for Claude Code
 	Parent   string          `json:"parent_agent_id"` // Copilot CLI
 	approved bool            // agy is told to ask nothing about this command
+	project  string          // the folder it gave, when its terminal is thought to be in another (follow)
+	also     []string        // and where that terminal can be too
 	Mode     string          `json:"permission_mode"`
 	Cut      bool            `json:"toolInputTruncated"` // Grok
 
@@ -62,6 +65,11 @@ func (ev event) wrote() (paths []string) {
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
 		if path := cmp.Or(ev.Input.File, ev.Input.Book); filepath.IsAbs(path) {
 			return []string{path}
+		}
+		for _, one := range ev.Input.Replaces {
+			if filepath.IsAbs(one.File) {
+				paths = append(paths, one.File)
+			}
 		}
 	case patchTool: // a new file is found like one that a command made, and so is the loss of an old one there
 		for _, one := range ev.patch() {
@@ -142,6 +150,9 @@ func (ev event) answer(out io.Writer, r reply) error {
 // copies keeps what Git does not hold (package spare): a copy before the command, and after
 // it a word about what it destroyed. Its own faults stay here.
 func (ev event) copies(out io.Writer) error {
+	if ev.Input.into { // whatever runs there, it did not start now
+		return ev.silent(out)
+	}
 	about := spare.Event{Session: spare.Agent(ev.Session, ev.Agent), Command: ev.command(), Cwd: ev.Cwd, Said: string(ev.Response) + ev.Error,
 		Goes: ev.Input.Goes || ev.Tool == "Monitor" || bytes.Contains(ev.Response, []byte(`"backgroundTaskId":"`))}
 	said := make(chan string, 1)
@@ -151,13 +162,18 @@ func (ev event) copies(out io.Writer) error {
 		for _, path := range ev.wrote() {
 			spare.Wrote(about, path, ev.before())
 		}
-		switch {
-		case !ev.runs():
-		case ev.Name == "PostToolUse" || ev.Name == "PostToolUseFailure":
-			said <- spare.After(about)
-		default:
-			spare.Before(about)
+		var told []string
+		for _, folder := range append([]string{ev.Cwd}, ev.also...) {
+			if about.Cwd = folder; !ev.runs() || folder == "" && len(ev.also) > 0 {
+				continue
+			}
+			if ev.Name != "PostToolUse" && ev.Name != "PostToolUseFailure" {
+				spare.Before(about)
+			} else if text := spare.After(about); text != "" {
+				told = append(told, text)
+			}
 		}
+		said <- strings.Join(told, "\n")
 	}()
 	select {
 	case text := <-said:
@@ -226,6 +242,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 		d := newDecider()
 		d.plugin, d.cells, d.brings = true, ev.Host == "omp", ev.foreign() && !ev.onPath() || ev.unasked()
 		d.native = ev.Tool == powerShell && req.Command != ev.Input.Command
+		d.stays = ev.stays()
 		return d, d.decide(req)
 	}
 	var d *decider
@@ -244,7 +261,10 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 		d, a = judge()
 	}
 	with := "" // the command with the stand-in put in front, where the shells do not have it
-	if a.Decision == "deny" && (a.Rule == ruleUnchecked || a.Rule == ruleUnread) {
+	later := func() {
+		if a.Decision != "deny" || !req.NoStandIn || a.Rule != ruleUnchecked && a.Rule != ruleUnread {
+			return
+		}
 		if ev.foreign() && !refuses {
 			with = ev.bring()
 		}
@@ -253,12 +273,41 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 			d, a = judge()
 		}
 	}
+	later()
+	end := d.ends.Load()
+	for _, other := range ev.also {
+		if a.Decision == "deny" {
+			break
+		}
+		calls := d.calls.Load()
+		req.Cwd = other
+		d, a = judge()
+		later()
+		if calls {
+			d.calls.Store(true)
+		}
+		if more := d.ends.Load(); end != nil && more != nil {
+			end = &stop{Folders: append(slices.Clone(end.Folders), more.Folders...), Guess: end.Guess || more.Guess}
+		}
+	}
+	if a.Decision == "deny" && len(ev.also) > 0 {
+		a.Message += "\nAn earlier cd may not have run, or went to a folder that hov-guard cannot tell. So the terminal can be in one of these: " +
+			strings.Join(once(append([]string{ev.Cwd}, slices.DeleteFunc(slices.Clone(ev.also), func(s string) bool { return s == "" })...)), ", ") +
+			". Begin the command with a cd to the full path of the folder you mean."
+	}
+	if ev.Input.into && a.Rule == ruleUnread { // an answer to a program, and no shell
+		return ev.silent(out)
+	}
 	d.note(a, req.Cwd, "hook")
+	ev.ends(end)
 	if a.Decision == "deny" {
 		if ev.Tool == powerShell {
 			a = a.inPowerShell()
 		}
 		return ev.answer(out, reply{Decision: "deny", Reason: a.Message})
+	}
+	if ev.Input.into {
+		return ev.silent(out)
 	}
 	if refuses {
 		if ev.inWindowsShell() && d.unsure.Load() { // without our line in front, nothing looks at the folder when it runs
@@ -278,7 +327,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 		}
 		return ev.answer(out, r)
 	}
-	if with == "" && d.calls.Load() {
+	if with == "" && (d.calls.Load() || ev.elsewhere()) {
 		with = ev.bring()
 	}
 	if with == "" {
@@ -482,6 +531,12 @@ func tidy(sessions, self string) {
 	for _, entry := range entries {
 		folder := filepath.Join(sessions, entry.Name())
 		info, err := os.Stat(filepath.Join(folder, envNote))
+		if err != nil {
+			info, err = os.Stat(filepath.Join(folder, folderNow))
+		}
+		if notes, _ := filepath.Glob(filepath.Join(folder, folderNext+"*")); err != nil && len(notes) > 0 {
+			info, err = os.Stat(notes[0])
+		}
 		if err == nil && time.Since(info.ModTime()) > 30*24*time.Hour {
 			os.RemoveAll(folder)
 		} else if to, err := os.Readlink(filepath.Join(folder, links, "rm")); err == nil {

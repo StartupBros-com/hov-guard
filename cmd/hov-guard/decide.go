@@ -136,6 +136,8 @@ type decider struct {
 	saves    atomic.Bool              // and one that keeps settings for good, PATH maybe
 	unsure   atomic.Bool              // it deletes a folder that the text does not tell
 	missing  atomic.Bool              // a shell is given a script that cannot be read
+	stays    bool                     // the next command goes to the same shell
+	ends     atomic.Pointer[stop]     // the folder that one is in after it
 	blind    atomic.Bool              // code runs that is not written in the command, see unseen.go
 	wrote    map[string][]string      // the files the command has written out itself, and what may be in them
 	codeRead atomic.Int64             // how much code and SQL has been read from files
@@ -167,6 +169,7 @@ type shell struct {
 	cwd    string // the folder relative paths start from, "" once nobody can say
 	named  string // that folder as the shell names it ($PWD), a link in the name kept
 	moved  int    // how many times the script has changed folder
+	way    *way   // for a terminal that stays open: where it can have gone
 	skip   string // why an rm found from here is not the stand-in, "" when it is
 	prefix string // temporary environment of an enclosing eval, not a change to the caller
 	depth  int
@@ -179,6 +182,13 @@ type shell struct {
 	strict bool              // set -e: it stops at a cd that does not work
 	env    string            // what it has exported, and the files it has read settings from
 	vars   map[string]string // what the script has set so far, "" when nobody can say; never written to in place
+}
+
+// way is where the cds of a shell lead.
+type way struct {
+	from     string   // where it starts
+	been     []string // each of them, if it runs
+	anywhere bool     // one goes to a folder that the command does not name, or is in a file that it loads
 }
 
 // written gives a part of the script being read as it stands there.
@@ -264,7 +274,20 @@ func (d *decider) decide(req request) answer {
 			d.meantOnWindows(sh.cwd, req.Meant)
 			d.removes(running{name: "powershell", cwd: sh.cwd}, req.Removes)
 		} else {
+			went := &way{from: req.Cwd, anywhere: inFunction.MatchString(req.Command)}
+			if d.stays {
+				sh.way = went
+			}
 			d.script(req.Command, sh)
+			end := stop{Guess: went.anywhere}
+			if at := cmp.Or(sh.named, sh.cwd); at != "" {
+				end.Folders = []string{at}
+			} else { // the last one is the likeliest
+				end.Folders = append(end.Folders, went.been...)
+				slices.Reverse(end.Folders)
+				end.Folders = append(end.Folders, req.Cwd)
+			}
+			d.ends.Store(&end)
 		}
 		d.ruledText(d.unread)
 		if d.unread != "" && (d.unseen || uncoveredIn(d.unread)) {
@@ -364,6 +387,39 @@ func written(sh *shell, w *syntax.Word) string {
 		return sh.src
 	}
 	return sh.src[from:to]
+}
+
+// stop is where a command can leave its shell: one folder, or more when a cd in it may not run.
+// With Guess it can be another one too.
+type stop struct {
+	Folders []string
+	Guess   bool
+}
+
+// What can change the folder of the shell that loads a file, and a function that can. A comment
+// does not: the file of a Python environment has the word source in one.
+var (
+	changesFolder = regexp.MustCompile(`(?m)^[^#\n]*?(?:^|[^\w./-])(?:cd|pushd|popd|source|\.)(?:$|[^\w./=-])`)
+	inFunction    = regexp.MustCompile(`(?s)(?:\(\s*\)|\bfunction\s)[^{]*\{.*\b(?:cd|pushd|popd)\b`)
+)
+
+// staysIn reports that the file which `.` or `source` loads holds no cd.
+func (d *decider) staysIn(run running) bool {
+	if len(run.args) == 0 || !run.args[0].known {
+		return false
+	}
+	path := run.args[0].text
+	if !filepath.IsAbs(path) {
+		if run.cwd == "" {
+			return false
+		}
+		path = filepath.Join(run.cwd, path)
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() > scriptsAtMost || len(d.wrote[filepath.Clean(path)]) > 0 {
+		return false
+	}
+	text, err := os.ReadFile(path)
+	return err == nil && !changesFolder.Match(text)
 }
 
 // script reads one shell script: the command itself, or one handed to a shell inside
@@ -467,6 +523,7 @@ func (d *decider) stmts(list []*syntax.Stmt, sh *shell) {
 // it.
 func (d *decider) inside(sh *shell, run func(*shell)) {
 	in := *sh
+	in.way = nil
 	run(&in)
 }
 
@@ -1299,6 +1356,9 @@ func (d *decider) program(st *syntax.Stmt, c *syntax.CallExpr, words []word, arg
 		}
 	case run.name == "." || run.name == "source":
 		sh.vars = nil // the file may set anything
+		if sh.way != nil && !run.inside && !d.staysIn(run) {
+			sh.way.anywhere = true
+		}
 		sh.env += " " + sh.written(st)
 	case run.name == "set":
 		sh.strict = sh.strict || len(run.args) > 0 && strings.HasPrefix(run.args[0].text, "-") && strings.Contains(run.args[0].text, "e")
@@ -1564,6 +1624,12 @@ func (d *decider) move(run running, sh *shell) {
 	sh.moved++
 	before := *sh
 	sh.lost()
+	went := sh.way
+	if went == nil || run.inside {
+		went = &way{}
+	}
+	was := went.anywhere
+	went.anywhere = true // until the folder is read below
 	if run.name == "popd" {
 		return
 	}
@@ -1589,6 +1655,19 @@ func (d *decider) move(run running, sh *shell) {
 			return
 		}
 	}
+	at := filepath.Clean(target)
+	if filepath.IsAbs(target) {
+		went.been, went.anywhere = append(went.been, at), was
+	} else if run.cwd != "" {
+		went.been, went.anywhere = append(went.been, filepath.Join(run.cwd, target)), was
+	} else if len(went.been) < 16 { // from any of the folders before it
+		went.anywhere = was || went.from == ""
+		for _, from := range append([]string{went.from}, went.been...) {
+			if at := filepath.Join(from, target); filepath.IsAbs(at) {
+				went.been = append(went.been, at)
+			}
+		}
+	}
 	if ofTheRun(run.cwd, target) {
 		return
 	}
@@ -1612,7 +1691,7 @@ func (d *decider) move(run running, sh *shell) {
 	}
 	// The system's answer. Every folder on the way has to be there, which the shell's
 	// cd needs too: `cd missing/..` fails.
-	at := target
+	at = target
 	if !filepath.IsAbs(at) {
 		if run.cwd == "" {
 			return

@@ -170,6 +170,26 @@ printf '#!/bin/sh\nexit 1\n' >"$tmp/with-gemini/hov-guard/$version-$os-$arch/hov
 check 'Gemini: a check that breaks refuses the command' 'the check itself failed exit 2' \
   "$(gemini with-gemini release --hook "$(typed ls)" | grep -o 'the check itself failed\|^exit 2' | xargs)"
 
+# VS Code's own agent, which names no data folder and runs every hook for every tool
+code() { # <share folder> <release folder> <mode> <input> [powershell]
+  local code=0
+  printf '%s' "$4" | env -u CLAUDE_PLUGIN_DATA XDG_DATA_HOME="$tmp/$1" HOV_GUARD_DOWNLOADS="$files/$2" sh "$tmp/plugin/hooks/run.sh" "$3" ${5+"$5"} 2>&1 || code=$?
+  echo "exit $code"
+}
+terminal() { jq -cn --arg c "$1" --arg t "${2:-run_in_terminal}" '{tool_name: $t, tool_input: {command: $c, explanation: "Remove nothing"}}'; }
+check 'VS Code: its first session downloads the program' $'--session-start: {}\nexit 0' "$(code with-code release --session-start '{}')"
+check 'VS Code: a command is checked' "--hook: $(terminal ls)"$'\nexit 0' "$(code with-code empty --hook "$(terminal ls)")"
+check 'VS Code: once' 'exit 0' "$(code with-code empty --hook "$(terminal ls)" powershell)"
+check 'VS Code: a tool that runs nothing is not held up' 'exit 0 exit 0' "$(code with-code empty --hook "$(terminal 'rm -rf x' read_file)") $(code no-code empty --hook "$(terminal 'rm -rf x' create_file)")"
+check 'VS Code: after a command too' $'--hook: {"a":7}\nexit 0' "$(code with-code empty --after '{"a":7}')"
+check 'VS Code: with no program a harmless command runs' 'exit 0' "$(code no-code empty --hook "$(terminal 'git status')")"
+check 'VS Code: and one that looks like a delete is refused' 'Plugins, hov-guard, Disable Globally exit 2' \
+  "$(code no-code empty --hook "$(terminal 'rm -rf x')" | tee "$tmp/refusal" | grep -o 'Plugins, hov-guard.*') $(tail -n 1 "$tmp/refusal")"
+check 'an agent like Claude Code with no data folder is checked too' "--hook: $(typed ls)"$'\nexit 0' "$(code with-code empty --hook "$(typed ls)")"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/with-code/hov-guard/$version-$os-$arch/hov-guard$exe"
+check 'VS Code: a check that breaks refuses the command' 'the check itself failed exit 2' \
+  "$(code with-code release --hook "$(terminal ls)" | grep -o 'the check itself failed\|^exit 2' | xargs)"
+
 # Crush, which runs hov-guard.sh when it starts and gives it a command, hook
 crush() { # <share folder>: the hooks it is given and the PATH it is left with
   (

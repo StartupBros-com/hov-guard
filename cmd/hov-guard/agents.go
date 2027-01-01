@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -19,7 +21,7 @@ import (
 
 // The plugin also runs in other agents. Codex and Copilot CLI hand its hooks what Claude Code
 // does, or nearly. agy (Antigravity CLI) and Gemini CLI have forms of their own, which are
-// turned into Claude Code's here and back. omp, OpenCode, Pi and Hermes Agent have no hooks but
+// turned into Claude Code's here and back. So has VS Code's own agent, and takes its answer. omp, OpenCode, Pi and Hermes Agent have no hooks but
 // extensions: the plugin's (plugin/hooks/omp.js and its neighbours, plugin/__init__.py) send
 // Claude Code's form and apply the answer.
 
@@ -31,12 +33,13 @@ const (
 	gemini    = "gemini"
 	grok      = "grok"
 	hermes    = "hermes"
+	vscode    = "vscode"      // its own agent: the one of Copilot CLI, which it has too, is "copilot"
 	patchTool = "apply_patch" // how Codex edits, makes and deletes files
 )
 
 // ownForm holds the agents whose events a program from before their time reads as nothing to
 // check. run.sh asks an earlier version whether it knows them (--knows) before it falls back on it.
-var ownForm = []string{gemini, grok, crush}
+var ownForm = []string{gemini, grok, crush, vscode}
 
 // foreign reports an agent other than Claude Code: one that gives a hook no file with which
 // to change the PATH of its shells.
@@ -78,6 +81,17 @@ type input struct {
 	Dir    string `json:"dir_path"`      // Gemini CLI: where this one runs, when that is not the agent's folder
 	Behind bool   `json:"is_background"` // Gemini CLI
 	Work   string `json:"working_dir"`   // Crush: the same as dir_path
+
+	Named    string `json:"filePath"` // VS Code
+	Patch    string `json:"input"`    // VS Code: what apply_patch is given
+	Replaces []struct {
+		File string `json:"filePath"`
+	} `json:"replacements"` // VS Code
+	Task struct {
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+	} `json:"task"` // VS Code
+	into bool // VS Code: a task, or a text for a terminal where something may be running
 }
 
 func (in *input) UnmarshalJSON(raw []byte) error {
@@ -125,8 +139,149 @@ func (ev *event) asClaude() {
 		case "write_file", "replace":
 			ev.Tool, ev.Input.File = "Write", ev.inside(ev.Input.File)
 		}
+	case vscode:
+		ev.Input.File = ev.Input.Named
+		switch ev.Tool {
+		case "run_in_terminal", "send_to_terminal":
+			ev.Input.into = ev.Tool == "send_to_terminal"
+			ev.Tool = "Bash"
+			if host.Windows {
+				ev.Tool = powerShell
+			}
+			ev.Input.Goes = ev.Input.Mode == "async" || stillRuns.Match(ev.Response)
+			ev.follow()
+		case "create_and_run_task":
+			ev.Tool, ev.Input.into, ev.Input.Command = "Bash", true, ev.Input.Task.Command
+			for _, arg := range ev.Input.Task.Args {
+				if strings.ContainsAny(arg, " \t\n") {
+					arg = quoted(arg)
+				}
+				ev.Input.Command += " " + arg
+			}
+		case patchTool:
+			ev.Input.Command = ev.Input.Patch
+		case "create_file", "insert_edit_into_file", "replace_string_in_file":
+			ev.Tool = "Write"
+		case "multi_replace_string_in_file":
+			ev.Tool = "MultiEdit"
+		case "edit_notebook_file":
+			ev.Tool = "NotebookEdit"
+		}
 	}
 }
+
+// VS Code's own agent keeps one terminal for the commands of a chat, which stays in the folder
+// that a command went to. A hook is only told the folder of the project. So the hook before a
+// command notes the folder that the command ends in (ends), and the one after it that it ran.
+const (
+	folderNow  = "folder"
+	folderNext = "folder-after-"
+)
+
+// stays reports a command that runs in that terminal.
+func (ev event) stays() bool {
+	return ev.Host == vscode && ev.Tool == "Bash" && ev.Input.Mode != "async" && !ev.Input.into && sessionFolder(ev.Session) != ""
+}
+
+// What VS Code says of a command that still runs, which leaves its terminal to it, and of one
+// that has ended its shell. The next command gets a new terminal, in the folder of the project.
+var (
+	stillRuns = regexp.MustCompile(`(?:running in terminal with ID=|was moved to the background using the ID )[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
+	endedIt   = regexp.MustCompile(`(?:^"|\\n)exit\\n\\nCommand exited with code \d+"$`)
+	edited    = regexp.MustCompile(`^"Note: The user manually edited the command to `)
+)
+
+// whereabouts is what is known of that terminal: where it can be, the likeliest first and "" for a folder
+// that nothing names, and where it has been, which is where a `cd -` or a popd can lead.
+type whereabouts struct{ Folders, Seen []string }
+
+func (ev event) whereabouts() (at whereabouts) {
+	text, err := os.ReadFile(filepath.Join(sessionFolder(ev.Session), folderNow))
+	if err != nil || json.Unmarshal(text, &at) != nil || len(at.Folders) == 0 {
+		return whereabouts{Folders: []string{ev.Cwd}}
+	}
+	return at
+}
+
+// follow puts the folder where the terminal is in place of the project's, and the others where it
+// can be in also. VS Code does not say whether a command failed, so a cd behind a && may not have run.
+func (ev *event) follow() {
+	if !ev.stays() {
+		return
+	}
+	now, at, project := filepath.Join(sessionFolder(ev.Session), folderNow), ev.whereabouts(), ev.Cwd
+	var end stop
+	if stillRuns.Match(ev.Response) || endedIt.Match(ev.Response) {
+		os.Remove(now)
+		at = whereabouts{Folders: []string{project}}
+	} else if text, err := os.ReadFile(ev.ending()); ev.Name == "PostToolUse" && (err == nil && json.Unmarshal(text, &end) == nil || edited.Match(ev.Response)) {
+		next := whereabouts{Seen: once(slices.Concat(end.Folders, at.Folders, at.Seen))}
+		next.Seen = next.Seen[:min(len(next.Seen), 12)]
+		for _, one := range end.Folders {
+			if info, err := os.Stat(one); one == "" || err == nil && info.IsDir() {
+				next.Folders = append(next.Folders, one)
+			}
+		}
+		if end.Guess || len(next.Folders) == 0 || edited.Match(ev.Response) {
+			next.Folders = slices.Concat(next.Folders, next.Seen, []string{project, ""})
+		}
+		next.Folders = once(next.Folders)
+		if text, err := json.Marshal(next); err == nil && os.MkdirAll(filepath.Dir(now), 0o700) == nil && os.WriteFile(now, text, 0o600) == nil {
+			at = next
+		}
+	}
+	if ev.Name == "PostToolUse" {
+		os.Remove(ev.ending())
+	}
+	if len(at.Folders) > 1 || at.Folders[0] != project {
+		ev.project, ev.Cwd, ev.also = project, at.Folders[0], at.Folders[1:]
+	}
+}
+
+// once is a list with each folder in it once, and "" last.
+func once(folders []string) (list []string) {
+	for _, one := range folders {
+		if one != "" && !slices.Contains(list, one) {
+			list = append(list, one)
+		}
+	}
+	if slices.Contains(folders, "") {
+		list = append(list, "")
+	}
+	return list
+}
+
+// ending is the note of where this call leaves the terminal.
+func (ev event) ending() string {
+	return filepath.Join(sessionFolder(ev.Session), fmt.Sprintf("%s%x", folderNext, sha256.Sum256([]byte(ev.ID)))[:len(folderNext)+16])
+}
+
+// ends writes that note, when the terminal is not only where it was.
+func (ev event) ends(end *stop) {
+	if note := ev.ending(); ev.stays() && end != nil && (end.Guess || !slices.Equal(once(end.Folders), once(append([]string{ev.Cwd}, ev.also...)))) {
+		if text, err := json.Marshal(end); err == nil && os.MkdirAll(filepath.Dir(note), 0o700) == nil {
+			os.WriteFile(note, text, 0o600)
+		}
+	}
+}
+
+// elsewhere reports a command with an rm, or a git that can throw something away, while the
+// terminal is thought to be in another folder than the project's. That can be wrong, and VS Code
+// can have started a new terminal since. So those look for themselves. VS Code runs a git that
+// only reads without a question, and would ask about our line.
+func (ev event) elsewhere() bool {
+	if !ev.stays() || ev.project == "" {
+		return false
+	}
+	for _, found := range rmOrGit.FindAllStringSubmatch(ev.Input.Command, -1) {
+		if !slices.Contains([]string{"status", "log", "show", "diff", "grep", "blame", "ls-files", "rev-parse", "add", "commit"}, found[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+var rmOrGit = regexp.MustCompile(`(?:^|[^\w.-])(?:rm|git(?:\s+-C\s+\S+|\s+-\S+)*(?:\s+([a-z-]+))?)\b`)
 
 // inside is a path as the agent means it: from the folder it works in.
 func (ev event) inside(path string) string {
@@ -309,7 +464,7 @@ func sharedFolder() string {
 // against the user's own rules only while every word of it is plain, which "$PATH" is not.
 func (ev event) bring() string {
 	command, bin := ev.Input.Command, sharedFolder()
-	if ev.Tool != "Bash" && ev.Tool != "Monitor" || bin == "" || os.Getenv("HOV_GUARD_RM") == "off" || movesRm(command) || standIns(bin) != nil {
+	if ev.Tool != "Bash" && ev.Tool != "Monitor" || ev.Input.into || bin == "" || os.Getenv("HOV_GUARD_RM") == "off" || movesRm(command) || standIns(bin) != nil {
 		return ""
 	}
 	if real, err := filepath.EvalSymlinks(filepath.Join(bin, "rm")); err != nil || !isThisProgram(real) {
@@ -343,6 +498,10 @@ func (ev event) front(bin, command string) string {
 			return load + " || exit\n"
 		}
 		return load + " && "
+	case vscode: // whose terminal keeps its PATH, and that file adds to it once
+		if filepath.Base(os.Getenv("SHELL")) != "fish" {
+			return load + "; "
+		}
 	}
 	return "export PATH=" + quoted(bin) + ":\"$PATH\"\n"
 }
