@@ -17,6 +17,7 @@ import (
 	"github.com/StartupBros-com/hov-guard/internal/host"
 	"github.com/StartupBros-com/hov-guard/internal/host/filepath"
 	"github.com/StartupBros-com/hov-guard/internal/host/os"
+	"github.com/StartupBros-com/hov-guard/internal/spare"
 )
 
 // The plugin also runs in other agents. Codex and Copilot CLI hand its hooks what Claude Code
@@ -543,22 +544,65 @@ func writePathFile(bin string) bool {
 	return os.WriteFile(staged, []byte(line), 0o600) == nil && os.Rename(staged, file) == nil
 }
 
-// loadedByReasonix reports that BASH_ENV in its settings names that file, which every bash then loads.
+// startReasonix tells the agent what no hook can tell it later: after a command Reasonix hands on
+// nothing. And it gives the line for the settings, whose path differs from machine to machine.
+func startReasonix(out io.Writer, bin string) error {
+	if !writePathFile(bin) {
+		return errors.New("the file for its shells to load could not be written")
+	}
+	if store := spare.Store(); store != "" {
+		fmt.Fprintf(out, "hov-guard: before each command it copies small files that Git does not hold, such as .env. Here it cannot tell you when a command deleted or overwrote one. "+
+			"If one is gone or changed that should not be, look for it here, the newest first: ls -dt %s/*/taken/*\n"+
+			"Each of these folders has the name of a checkout, the files that one command took, and a script that puts them back: sh <folder>/restore\n", store)
+	}
+	if !loadedByReasonix() {
+		fmt.Fprintf(out, "hov-guard: only the commands you type are checked, and not what a script calls. For that the user adds this to %s, which you can tell them once:\n[tools.shell.env]\nBASH_ENV = '%s'\n",
+			filepath.Join(reasonixHome(), "config.toml"), pathFile(bin))
+	}
+	return nil
+}
+
+func reasonixHome() string {
+	user, _ := os.UserHomeDir()
+	return cmp.Or(os.Getenv("REASONIX_HOME"), filepath.Join(user, ".reasonix"))
+}
+
+// loadedByReasonix reports that BASH_ENV in its settings names that file, which every bash then
+// loads. Settings that it cannot be sure about count as none: then a command is refused when it
+// deletes something that only shows once it runs.
 func loadedByReasonix() bool {
-	user, err := os.UserHomeDir()
-	home := cmp.Or(os.Getenv("REASONIX_HOME"), filepath.Join(user, ".reasonix"))
-	text, failed := os.ReadFile(filepath.Join(home, "config.toml"))
-	if err != nil || failed != nil {
+	text, err := os.ReadFile(filepath.Join(reasonixHome(), "config.toml"))
+	if err != nil || aLongText.Match(text) {
 		return false
 	}
-	named, in := "", false
-	for line := range strings.Lines(string(text)) {
-		if line = strings.TrimSpace(line); strings.HasPrefix(line, "[") {
-			in = aShellEnv.MatchString(line)
-		} else if m := aBashEnv.FindStringSubmatch(line); in && m != nil {
-			named = cmp.Or(m[1], m[2])
+	for _, name := range []string{"reasonix.toml", ".reasonix/reasonix.toml"} { // which go before the user's
+		its, err := os.ReadFile(filepath.Join(os.Getenv("REASONIX_WORKSPACE_ROOT"), name))
+		if err == nil && aShell.Match(its) || err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false
 		}
 	}
+	named, table := "", ""
+	for line := range strings.Lines(string(text)) {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "[") {
+			name, _, _ := strings.Cut(line, "]")
+			table = strings.Join(strings.Fields(strings.TrimPrefix(name, "[")), "")
+		} else if m := aSetting.FindStringSubmatch(line); m != nil {
+			value := cmp.Or(m[2], m[3])
+			switch table + "." + m[1] {
+			case "tools.shell.env.BASH_ENV":
+				named = value
+			case "tools.shell.prefer":
+				if value != "auto" && value != "bash" {
+					return false
+				}
+			case "tools.shell.path":
+				if strings.TrimSuffix(filepath.Base(value), ".exe") != "bash" {
+					return false
+				}
+			}
+		}
+	}
+	user, _ := os.UserHomeDir()
 	for _, short := range []string{"~/", "$HOME/", "${HOME}/"} {
 		if rest, ok := strings.CutPrefix(named, short); ok {
 			named = filepath.Join(user, rest)
@@ -570,8 +614,9 @@ func loadedByReasonix() bool {
 }
 
 var (
-	aShellEnv = regexp.MustCompile(`^\[\s*tools\s*\.\s*shell\s*\.\s*env\s*\]`)
-	aBashEnv  = regexp.MustCompile(`^BASH_ENV\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$`)
+	aSetting  = regexp.MustCompile(`^(\w+)\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$`)
+	aLongText = regexp.MustCompile(`"{3}|'{3}`)
+	aShell    = regexp.MustCompile(`(?i)\bshell\b`) // the table for it, in any spelling
 )
 
 func pathFile(bin string) string { return filepath.Join(filepath.Dir(bin), "path.sh") }

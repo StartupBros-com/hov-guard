@@ -603,6 +603,16 @@ func TestRestoreInASandbox(t *testing.T) {
 	if moved, _ := filepath.Glob(filepath.Join(top, ".git/hov-guard/*-*-*/.env")); len(moved) != 1 || text(t, moved[0]) != "stub\n" {
 		t.Errorf("what was there: %q", moved)
 	}
+	// In a linked worktree .git is a file, and there is no such place.
+	shell(t, top, "mv .git ../git && echo 'gitdir: ../git' >.git && echo stub >.env")
+	if out, err := exec.Command("bash", "-c", way[1]).CombinedOutput(); err == nil || !strings.Contains(string(out), ".env. Move that file away") {
+		t.Errorf("%v: %s", err, out)
+	}
+	shell(t, top, "mv .env .env.new")
+	restore(t, said)
+	if got := text(t, filepath.Join(top, ".env")); got != before {
+		t.Errorf(".env after it was moved away: %q", got)
+	}
 }
 
 // What a test run writes again and again is told of once, and one that is gone every time.

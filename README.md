@@ -160,7 +160,7 @@ It runs on Linux, macOS and Windows, in WSL or without it. On Windows it needs [
 | Posit Assistant | checked, and so is the R code it runs | not checked until you add [one line to its settings](#posit-assistant-and-scripts). From then on checked, however deep the script is |
 | Reasonix | checked | not checked until you add [one line to its settings](#reasonix-and-scripts). From then on checked, however deep the script is |
 
-In all of them, the small files Git doesn't hold are copied and the agent is told when it lost one. In Codex it is not told about a command that went on in the background.
+In all of them, the small files Git doesn't hold are copied and the agent is told when it lost one. In Codex it is not told about a command that went on in the background, and [in Reasonix it is not told at that moment](#reasonix-and-scripts).
 
 **Codex and your own rules.** For those scripts, hov-guard puts one line in front of the command. Your `forbidden` and `prompt` rules go on working. If you have told Codex to always allow such a command, for example `make test`, it runs in the sandbox again until you add two lines to `~/.codex/rules/default.rules`, with your own home folder in the first:
 
@@ -208,9 +208,9 @@ On a Mac the folder is `shared-darwin-arm64`. Take the line out again when you t
 BASH_ENV = "$HOME/.local/share/hov-guard/sessions/shared-linux-amd64/path.sh"
 ```
 
-On a Mac the folder is `shared-darwin-arm64`. Take the line out again when you turn hov-guard off.
+This is the line for Linux on an Intel or AMD processor. Your agent gets the one for your machine at the start of each session until it is there, so you can ask it. Take the line out again when you turn hov-guard off.
 
-**Reasonix doesn't hear what a command took.** It passes on nothing that a plugin says after a command. So when a command overwrites or deletes a small file such as `.env`, hov-guard keeps it as everywhere, but your agent isn't told. It learns at the start of the session where to look. What `git` throws away is announced there as in the other agents, once that line is in the settings.
+**Reasonix doesn't hear what a command took.** It passes on nothing that a plugin says after a command. So when a command overwrites or deletes a small file such as `.env`, hov-guard keeps it as everywhere, but your agent isn't told. It learns at the start of each session where to look. What `git` throws away is announced there as in the other agents, once that line is in the settings.
 
 **Hermes Agent on another machine.** Hermes can run its commands in a container, over SSH or in a cloud (`TERMINAL_ENV`). hov-guard can't look at the files there, so it checks only commands that run on your own machine.
 

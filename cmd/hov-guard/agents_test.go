@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -629,12 +628,14 @@ func TestReasonix(t *testing.T) {
 	p, repo := install(t), someRepository(t)
 	scripts(t, repo)
 	home := t.TempDir()
-	reasonix := []string{"HOV_GUARD_AGENT=reasonix", "HOME=" + home, "USERPROFILE=" + home, "REASONIX_HOME="}
+	reasonix := []string{"HOV_GUARD_AGENT=reasonix", "HOME=" + home, "USERPROFILE=" + home, "REASONIX_HOME=", "REASONIX_WORKSPACE_ROOT=" + repo}
 	event := func(name, tool string, input map[string]any) map[string]any {
 		return map[string]any{"hook_event_name": name, "session_id": "s-1", "cwd": repo, "tool_name": tool, "tool_input": input, "tool_response": ""}
 	}
+	file := pathFile(filepath.Join(p.data, "sessions", "shared-"+runtime.GOOS+"-"+runtime.GOARCH, "bin"))
 	// Nothing it says after a command reaches anybody there, so the way back is told at the start.
-	if got := p.in("--session-start", event("SessionStart", "", nil), reasonix...); !regexp.MustCompile(`: sh \S+/<name of the checkout>-\*/restore\n$`).MatchString(got) {
+	start := func() string { return p.in("--session-start", event("SessionStart", "", nil), reasonix...) }
+	if got := start(); !strings.Contains(got, "/*/taken/*\n") || !strings.Contains(got, "BASH_ENV = '"+file+"'") {
 		t.Errorf("session start: %q", got)
 	}
 	typed := func(command string) map[string]any {
@@ -647,14 +648,18 @@ func TestReasonix(t *testing.T) {
 		}
 	}
 	// The user's settings have every bash load the file that puts the stand-ins on PATH.
-	file := pathFile(filepath.Join(p.data, "sessions", "shared-"+runtime.GOOS+"-"+runtime.GOARCH, "bin"))
 	if _, err := os.Stat(file); err != nil {
 		t.Errorf("after the start of a session: %v", err)
 	}
 	if err := os.Mkdir(filepath.Join(home, ".reasonix"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	line := "[tools.shell.env]\nBASH_ENV = '" + file + "'\n"
 	for text, refused := range map[string]bool{
+		"[tools.shell]\nprefer = 'bash'\npath = '/usr/bin/bash'\n" + line:      false,
+		"[tools.shell]\nprefer = 'powershell'\n" + line:                        true,
+		"[tools.shell]\npath = '/usr/bin/zsh'\n" + line:                        true,
+		"note = \"\"\"\n" + line + "\"\"\"\n":                                  true,
 		"[tools.shell.env]\nBASH_ENV = '" + file + "' # hov-guard\n":           false,
 		"[tools.shell.env]\nBASH_ENV = '" + file + "'\nBASH_ENV2 = 'x'\n[a]\n": false,
 		"[tools.shell.env]\n#BASH_ENV = '" + file + "'\n":                      true,
@@ -666,6 +671,21 @@ func TestReasonix(t *testing.T) {
 		}
 		if got := p.in("--hook", late, reasonix...); strings.Contains(got, "deny") != refused {
 			t.Errorf("with %s: %s", text, got)
+		}
+	}
+	// What a project sets goes before that.
+	if err := os.WriteFile(filepath.Join(home, ".reasonix", "config.toml"), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := start(); strings.Contains(got, "BASH_ENV") || got == "" {
+		t.Errorf("session start with the line: %q", got)
+	}
+	for text, refused := range map[string]bool{"[agent]\nname = 'x'\n": false, "[tools.shell.env]\nBASH_ENV = './env.sh'\n": true} {
+		if err := os.WriteFile(filepath.Join(repo, "reasonix.toml"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.in("--hook", late, reasonix...); strings.Contains(got, "deny") != refused {
+			t.Errorf("with %s in the project: %s", text, got)
 		}
 	}
 }

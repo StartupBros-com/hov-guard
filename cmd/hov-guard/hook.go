@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -394,19 +393,13 @@ func startSession(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if ev.Host == reasonix { // after a command it hears nobody, and here it does
-		if store := spare.Store(); store != "" {
-			fmt.Fprintf(out, "hov-guard: before each command it copies small files that Git does not hold, such as .env. Here it cannot tell you when a command deleted or overwrote one. "+
-				"If one is gone or changed that should not be, this lists what was kept, with the line that puts it back: sh %s/<name of the checkout>-*/restore\n", store)
-		}
-	}
 	if ev.foreign() {
 		bin := sharedFolder()
 		if err := standIns(bin); err != nil {
 			return err
 		}
-		if ev.Host == reasonix && !writePathFile(bin) {
-			return errors.New("the file for its shells to load could not be written")
+		if ev.Host == reasonix {
+			return startReasonix(out, bin)
 		}
 		return nil
 	}
