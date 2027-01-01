@@ -226,7 +226,7 @@ func (ev *event) follow() {
 			next.Folders = slices.Concat(next.Folders, next.Seen, []string{project, ""})
 		}
 		next.Folders = once(next.Folders)
-		if text, err := json.Marshal(next); err == nil && os.WriteFile(now, text, 0o600) == nil {
+		if text, err := json.Marshal(next); err == nil && os.MkdirAll(filepath.Dir(now), 0o700) == nil && os.WriteFile(now, text, 0o600) == nil {
 			at = next
 		}
 	}

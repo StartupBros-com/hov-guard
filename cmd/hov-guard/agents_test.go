@@ -368,13 +368,19 @@ func TestVSCode(t *testing.T) {
 	}
 
 	// The folder that the terminal is in.
-	project = "/"
+	project = "/dev"
 	const wipe = "rsync -a --delete /var/empty/ ./usr/" // no rm, which would look for itself
 	ran := func(command, response string) {
 		before(command)
 		after(command, response)
 	}
-	const top = "/" // where the folder ./usr is one that must stay
+	const top = "/"                                                                             // where the folder ./usr is one that must stay
+	after("ls", "Note: The user manually edited the command to `cd /`, and here is the output") // the first of a new chat
+	if got := before("find . -type f -delete"); !denied(got) {
+		t.Errorf("after a first command that was edited: %s", got)
+	}
+	project = top
+	ran("cd /", "")
 	at := func(folder, when string) {
 		t.Helper()
 		if got := before(wipe); denied(got) != (folder == top) {
