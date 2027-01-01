@@ -35,13 +35,14 @@ const (
 	hermes    = "hermes"
 	muse      = "muse"
 	posit     = "posit"
+	reasonix  = "reasonix"
 	vscode    = "vscode"      // its own agent: the one of Copilot CLI, which it has too, is "copilot"
 	patchTool = "apply_patch" // how Codex edits, makes and deletes files
 )
 
 // ownForm holds the agents whose events a program from before their time reads as nothing to
 // check. run.sh asks an earlier version whether it knows them (--knows) before it falls back on it.
-var ownForm = []string{gemini, grok, crush, vscode, posit, muse}
+var ownForm = []string{gemini, grok, crush, vscode, posit, muse, reasonix}
 
 // foreign reports an agent other than Claude Code: one that gives a hook no file with which
 // to change the PATH of its shells.
@@ -52,6 +53,9 @@ func (ev event) foreign() bool { return ev.Host != "" }
 func (ev event) onPath() bool {
 	return slices.Contains([]string{"omp", "opencode", "pi", crush}, ev.Host)
 }
+
+// onlyRefuses reports an agent that takes no other command from a hook.
+func (ev event) onlyRefuses() bool { return ev.Host == posit || ev.Host == reasonix }
 
 // hostOf is the agent whose hook this is, when what it hands over does not tell. run.sh names
 // most of them. Codex, Copilot CLI and Grok run the hooks of Claude Code: each names the plugin's
@@ -491,9 +495,12 @@ func sharedFolder() string {
 	return filepath.Join(folder, links)
 }
 
-// putOnPath reports that the user's settings of Posit Assistant put the stand-ins first on the PATH
-// of its shells. Nothing else can: it takes no other command from a hook.
-func putOnPath() bool {
+// putOnPath reports that the user's settings put the stand-ins first on the PATH of the agent's
+// shells. Nothing else can where a hook only refuses.
+func (ev event) putOnPath() bool {
+	if ev.Host == reasonix {
+		return loadedByReasonix()
+	}
 	var has struct {
 		Env struct {
 			Set struct{ PATH string } `json:"set"`
@@ -521,15 +528,51 @@ func (ev event) bring() string {
 	if real, err := filepath.EvalSymlinks(filepath.Join(bin, "rm")); err != nil || !isThisProgram(real) {
 		return ""
 	}
-	file, line := pathFile(bin), pathLine(filepath.Dir(bin))
-	if text, err := os.ReadFile(file); err != nil || string(text) != line {
-		staged := fmt.Sprintf("%s.%d", file, os.Getpid())
-		if os.WriteFile(staged, []byte(line), 0o600) != nil || os.Rename(staged, file) != nil {
-			return ""
-		}
+	if !writePathFile(bin) {
+		return ""
 	}
 	return ev.front(bin, command) + command
 }
+
+func writePathFile(bin string) bool {
+	file, line := pathFile(bin), pathLine(filepath.Dir(bin))
+	if text, err := os.ReadFile(file); err == nil && string(text) == line {
+		return true
+	}
+	staged := fmt.Sprintf("%s.%d", file, os.Getpid())
+	return os.WriteFile(staged, []byte(line), 0o600) == nil && os.Rename(staged, file) == nil
+}
+
+// loadedByReasonix reports that BASH_ENV in its settings names that file, which every bash then loads.
+func loadedByReasonix() bool {
+	user, err := os.UserHomeDir()
+	home := cmp.Or(os.Getenv("REASONIX_HOME"), filepath.Join(user, ".reasonix"))
+	text, failed := os.ReadFile(filepath.Join(home, "config.toml"))
+	if err != nil || failed != nil {
+		return false
+	}
+	named, in := "", false
+	for line := range strings.Lines(string(text)) {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "[") {
+			in = aShellEnv.MatchString(line)
+		} else if m := aBashEnv.FindStringSubmatch(line); in && m != nil {
+			named = cmp.Or(m[1], m[2])
+		}
+	}
+	for _, short := range []string{"~/", "$HOME/", "${HOME}/"} {
+		if rest, ok := strings.CutPrefix(named, short); ok {
+			named = filepath.Join(user, rest)
+		}
+	}
+	bin := sharedFolder()
+	_, err = os.Stat(filepath.Join(bin, "rm"))
+	return err == nil && named != "" && filepath.Clean(named) == pathFile(bin) && writePathFile(bin)
+}
+
+var (
+	aShellEnv = regexp.MustCompile(`^\[\s*tools\s*\.\s*shell\s*\.\s*env\s*\]`)
+	aBashEnv  = regexp.MustCompile(`^BASH_ENV\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$`)
+)
 
 func pathFile(bin string) string { return filepath.Join(filepath.Dir(bin), "path.sh") }
 

@@ -14,7 +14,7 @@ A check that reads only the command an agent types sees `make clean`. This one a
 
 We made it after two losses of our own. A test script with an empty variable ran `rm -rf /home` on our main machine. Months before that, a push took a production server's block out of our Terraform files, and the pipeline deleted the server. Nobody had typed a destructive command either time. Run again in sealed containers with hov-guard, the home folder is still there and the push is refused. [How we ran them, and the scores](https://houseofvibe.ai/blog/hov-guard-vs-dcg?utm_source=github&utm_medium=repo&utm_campaign=hov-guard).
 
-It works in Claude Code, Codex, GitHub Copilot CLI, the chat of VS Code, Gemini CLI, OpenCode, Pi, Hermes Agent, Grok, Crush, Posit Assistant, Muse Code, omp and Antigravity CLI, in every permission mode, `bypassPermissions` included.
+It works in Claude Code, Codex, GitHub Copilot CLI, the chat of VS Code, Gemini CLI, OpenCode, Pi, Hermes Agent, Grok, Crush, Posit Assistant, Muse Code, Reasonix, omp and Antigravity CLI, in every permission mode, `bypassPermissions` included.
 
 [Try to break a computer](https://houseofvibe.ai/hov-guard?utm_source=github&utm_medium=repo&utm_campaign=hov-guard#try) with hov-guard on it, in your browser.
 
@@ -116,6 +116,14 @@ muse plugins approve hov-guard
 
 Until the last line, Muse Code runs none of a plugin's hooks, so nothing is checked.
 
+**Reasonix** 2.61.0, its last version:
+
+```bash
+reasonix plugin install https://github.com/StartupBros-com/hov-guard/tree/stable/plugin --yes
+```
+
+Then [add one line to its settings](#reasonix-and-scripts), so that scripts are checked too.
+
 **omp:**
 
 ```bash
@@ -150,6 +158,7 @@ It runs on Linux, macOS and Windows, in WSL or without it. On Windows it needs [
 | Claude Code, omp, OpenCode, Pi, Crush | checked | checked, however deep the script is |
 | Codex, Copilot CLI, VS Code, Gemini CLI, Hermes Agent, Grok, Muse Code, Antigravity CLI | checked | checked when the script, `make` target or `package.json` script that the agent starts names `rm`, `git`, `terraform` or the like, or starts another script. A script that can't be read beforehand counts too |
 | Posit Assistant | checked, and so is the R code it runs | not checked until you add [one line to its settings](#posit-assistant-and-scripts). From then on checked, however deep the script is |
+| Reasonix | checked | not checked until you add [one line to its settings](#reasonix-and-scripts). From then on checked, however deep the script is |
 
 In all of them, the small files Git doesn't hold are copied and the agent is told when it lost one. In Codex it is not told about a command that went on in the background.
 
@@ -191,6 +200,17 @@ allow = ["Bash(make *)", "Bash(. /home/user/.grok/plugin-data/user/1f0c2d3e/hov-
 ```
 
 On a Mac the folder is `shared-darwin-arm64`. Take the line out again when you turn hov-guard off.
+
+<a id="reasonix-and-scripts"></a>**Reasonix and scripts.** There a plugin can only refuse a command too. Add this to `~/.reasonix/config.toml`. If a `[tools.shell.env]` is there already, put the second line under it:
+
+```toml
+[tools.shell.env]
+BASH_ENV = "$HOME/.local/share/hov-guard/sessions/shared-linux-amd64/path.sh"
+```
+
+On a Mac the folder is `shared-darwin-arm64`. Take the line out again when you turn hov-guard off.
+
+**Reasonix doesn't hear what a command took.** It passes on nothing that a plugin says after a command. So when a command overwrites or deletes a small file such as `.env`, hov-guard keeps it as everywhere, but your agent isn't told. It learns at the start of the session where to look. What `git` throws away is announced there as in the other agents, once that line is in the settings.
 
 **Hermes Agent on another machine.** Hermes can run its commands in a container, over SSH or in a cloud (`TERMINAL_ENV`). hov-guard can't look at the files there, so it checks only commands that run on your own machine.
 
@@ -344,7 +364,7 @@ A GitHub repository can go when you ask for it. The refusal gives your agent one
 
 The person is told at the start of the session, and so is the agent. Commands that look like a delete are then refused, and everything else runs. Each new session tries again, and so does each refused command. When that works, what the agent types is checked at once, and what a script calls from the next new session. After an update, the version you had goes on working until the new one is here.
 
-In Claude Code, a command is refused at once when the program is there but crashes. If it hangs, the command waits up to 30 seconds and is then refused. In Copilot CLI, VS Code, Gemini CLI, OpenCode, Pi, Hermes Agent, Grok, Crush, Posit Assistant and Muse Code a check that crashes refuses the command too. Hermes, Grok and Crush also refuse it when the check hangs, after 30 seconds at most. Codex, Copilot CLI, VS Code, Gemini CLI, Posit Assistant, Muse Code, omp and Antigravity CLI decide themselves what a hook that hangs means, and may run the command. OpenCode and Pi wait for it.
+In Claude Code, a command is refused at once when the program is there but crashes. If it hangs, the command waits up to 30 seconds and is then refused. In Copilot CLI, VS Code, Gemini CLI, OpenCode, Pi, Hermes Agent, Grok, Crush, Posit Assistant, Muse Code and Reasonix a check that crashes refuses the command too. Hermes, Grok, Crush and Reasonix also refuse it when the check hangs, after 30 seconds at most. Codex, Copilot CLI, VS Code, Gemini CLI, Posit Assistant, Muse Code, omp and Antigravity CLI decide themselves what a hook that hangs means, and may run the command. OpenCode and Pi wait for it.
 
 ## What it costs and keeps
 
@@ -368,6 +388,7 @@ It sends nothing about you, your files or your commands anywhere. It uses the ne
 | Crush | `crush plugin update StartupBros-com/hov-guard` | `crush plugin uninstall StartupBros-com/hov-guard` |
 | Posit Assistant | Ctrl+G, then `p` on hov-guard | Ctrl+G, then `u` on hov-guard. Take the line out of `settings.json` |
 | Muse Code | `muse plugins marketplace update hov-guard`, then `muse plugins update hov-guard` | `muse plugins remove hov-guard` |
+| Reasonix | the install line again, with `--replace` behind it | `reasonix plugin remove hov-guard`. Take the line out of `config.toml` |
 | omp | `omp plugin marketplace update hov-guard`, then `omp plugin upgrade hov-guard@hov-guard` | `omp plugin uninstall hov-guard@hov-guard` |
 | Antigravity CLI | the install line again | `agy plugin uninstall hov-guard` |
 

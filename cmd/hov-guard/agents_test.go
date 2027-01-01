@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -621,6 +622,51 @@ func TestPosit(t *testing.T) {
 	remove["hook_event_name"] = "PostToolUse"
 	if told := said(t, p.in("--hook", remove, posit), "hookSpecificOutput", "additionalContext"); !strings.Contains(told, ".env") {
 		t.Errorf("after R removed .env: %q", told)
+	}
+}
+
+func TestReasonix(t *testing.T) {
+	p, repo := install(t), someRepository(t)
+	scripts(t, repo)
+	home := t.TempDir()
+	reasonix := []string{"HOV_GUARD_AGENT=reasonix", "HOME=" + home, "USERPROFILE=" + home, "REASONIX_HOME="}
+	event := func(name, tool string, input map[string]any) map[string]any {
+		return map[string]any{"hook_event_name": name, "session_id": "s-1", "cwd": repo, "tool_name": tool, "tool_input": input, "tool_response": ""}
+	}
+	// Nothing it says after a command reaches anybody there, so the way back is told at the start.
+	if got := p.in("--session-start", event("SessionStart", "", nil), reasonix...); !regexp.MustCompile(`: sh \S+/<name of the checkout>-\*/restore\n$`).MatchString(got) {
+		t.Errorf("session start: %q", got)
+	}
+	typed := func(command string) map[string]any {
+		return event("PreToolUse", "Bash", map[string]any{"command": command, "description": "tidy"})
+	}
+	late := typed(`rm -rf "$(cat target)"`)
+	for command, refused := range map[string]bool{"terraform destroy": true, `rm -rf "$(cat target)"`: true, "ls -la": false, "sh clean.sh x": false} {
+		if got := p.in("--hook", typed(command), reasonix...); refused != strings.Contains(got, `"permissionDecision":"deny"`) || !refused && got != "" { // it takes no changed command
+			t.Errorf("%s: %q", command, got)
+		}
+	}
+	// The user's settings have every bash load the file that puts the stand-ins on PATH.
+	file := pathFile(filepath.Join(p.data, "sessions", "shared-"+runtime.GOOS+"-"+runtime.GOARCH, "bin"))
+	if _, err := os.Stat(file); err != nil {
+		t.Errorf("after the start of a session: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(home, ".reasonix"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for text, refused := range map[string]bool{
+		"[tools.shell.env]\nBASH_ENV = '" + file + "' # hov-guard\n":           false,
+		"[tools.shell.env]\nBASH_ENV = '" + file + "'\nBASH_ENV2 = 'x'\n[a]\n": false,
+		"[tools.shell.env]\n#BASH_ENV = '" + file + "'\n":                      true,
+		"[tools.shell.env]\nBASH_ENV = '/opt/other.sh'\n":                      true,
+		"[other]\nBASH_ENV = '" + file + "'\n":                                 true,
+	} {
+		if err := os.WriteFile(filepath.Join(home, ".reasonix", "config.toml"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.in("--hook", late, reasonix...); strings.Contains(got, "deny") != refused {
+			t.Errorf("with %s: %s", text, got)
+		}
 	}
 }
 

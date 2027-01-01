@@ -292,7 +292,7 @@ The script prints every one. The kinds that matter most:
 - A branch deleted on GitHub with `gh api -X DELETE`, and a stash dropped with `git update-ref -d`.
 - Single things at a provider: `vercel env rm`, `vastai destroy instance`, one user, one mail contact, one object in a bucket.
 - A home folder deleted as a whole by a program that hov-guard does not see, such as a Python script it runs from a file. hov-guard itself goes with it, so nobody is told. The copies of the current project's files stay in `/var/tmp`, with a `restore` script beside them that puts them back. Everything else in the home folder is gone.
-- In Codex, Copilot CLI, VS Code, Gemini CLI, Hermes Agent, Grok, Muse Code and Antigravity CLI, a delete by a program that hides the name of what it calls, such as a compiled one. There hov-guard checks what a script calls only when it can see beforehand that the script names `rm`, `git` or a cloud tool, or can't read the script at all. In Posit Assistant it checks what scripts call once its folder is on `PATH` in the settings, and not before.
+- In Codex, Copilot CLI, VS Code, Gemini CLI, Hermes Agent, Grok, Muse Code and Antigravity CLI, a delete by a program that hides the name of what it calls, such as a compiled one. There hov-guard checks what a script calls only when it can see beforehand that the script names `rm`, `git` or a cloud tool, or can't read the script at all. In Posit Assistant and Reasonix it checks what scripts call once one line is in the settings, and not before.
 - Agents it has no plugin for: Cursor, Amp and more. On Windows we have tried it in Claude Code only. DCG covers those.
 - What a downloaded script does itself (`curl … | sh`). hov-guard sees only the `rm`, `git` and cloud tools it calls.
 

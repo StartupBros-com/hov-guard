@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -234,7 +235,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 	if ev.Cut && strings.HasSuffix(ev.Input.Command, "[truncated]") { // an earlier Grok shortens a very long one
 		return ev.answer(out, reply{Decision: "deny", Reason: refused + "\nIt is so long that only its beginning was handed over to be checked.\nWrite the long part to a file with the tool for that, and use the file in the command."})
 	}
-	refuses = refuses || ev.Host == posit // which takes no other command from a hook
+	refuses = refuses || ev.onlyRefuses()
 	req := request{Command: ev.Input.Command, Cwd: ev.Cwd, NoStandIn: true}
 	if ev.Tool == patchTool {
 		req.Command = ev.deletes()
@@ -269,7 +270,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 		if ev.foreign() && !refuses {
 			with = ev.bring()
 		}
-		if with != "" || !ev.foreign() && standInComing(ev.Session, req.Command) || ev.Host == posit && ev.Tool == "Bash" && ev.Input.Code == "" && putOnPath() && !movesRm(req.Command) {
+		if with != "" || !ev.foreign() && standInComing(ev.Session, req.Command) || ev.onlyRefuses() && ev.Tool == "Bash" && ev.Input.Code == "" && ev.putOnPath() && !movesRm(req.Command) {
 			req.NoStandIn = false
 			d, a = judge()
 		}
@@ -388,13 +389,26 @@ unset _hov_guard_left _hov_guard_path
 
 // startSession sets the folder up for the session that is starting, resuming or was just
 // compacted.
-func startSession(in io.Reader) error {
+func startSession(in io.Reader, out io.Writer) error {
 	ev, err := readEvent(in)
 	if err != nil {
 		return err
 	}
+	if ev.Host == reasonix { // after a command it hears nobody, and here it does
+		if store := spare.Store(); store != "" {
+			fmt.Fprintf(out, "hov-guard: before each command it copies small files that Git does not hold, such as .env. Here it cannot tell you when a command deleted or overwrote one. "+
+				"If one is gone or changed that should not be, this lists what was kept, with the line that puts it back: sh %s/<name of the checkout>-*/restore\n", store)
+		}
+	}
 	if ev.foreign() {
-		return standIns(sharedFolder())
+		bin := sharedFolder()
+		if err := standIns(bin); err != nil {
+			return err
+		}
+		if ev.Host == reasonix && !writePathFile(bin) {
+			return errors.New("the file for its shells to load could not be written")
+		}
+		return nil
 	}
 	folder, envFile := sessionFolder(ev.Session), os.Getenv("CLAUDE_ENV_FILE")
 	if folder == "" || envFile == "" {

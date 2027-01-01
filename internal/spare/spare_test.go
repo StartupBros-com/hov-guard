@@ -580,6 +580,31 @@ func TestRestoreWhateverIsInTheWay(t *testing.T) {
 	}
 }
 
+// A sandbox lets the agent write in the project and not where the copies are.
+func TestRestoreInASandbox(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	top := shop(t)
+	before := text(t, filepath.Join(top, ".env"))
+	around(t, "s", top, "touch start")
+	said := around(t, "s", top, "cp start .env && echo stub >.env")
+	way := back.FindStringSubmatch(said)
+	if way == nil {
+		t.Fatalf("said %q", said)
+	}
+	kept := filepath.Dir(regexp.MustCompile(`/\S*/restore`).FindString(way[1]))
+	os.Chmod(kept, 0o500)
+	defer os.Chmod(kept, 0o700)
+	restore(t, said)
+	if got := text(t, filepath.Join(top, ".env")); got != before {
+		t.Errorf(".env: %q", got)
+	}
+	if moved, _ := filepath.Glob(filepath.Join(top, ".git/hov-guard/*-*-*/.env")); len(moved) != 1 || text(t, moved[0]) != "stub\n" {
+		t.Errorf("what was there: %q", moved)
+	}
+}
+
 // What a test run writes again and again is told of once, and one that is gone every time.
 func TestWrittenAgain(t *testing.T) {
 	top := shop(t)
