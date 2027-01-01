@@ -89,10 +89,27 @@ class Hermes(unittest.TestCase):
                 self.assertEqual(out.stdout, "/data/it's/bin:/usr/bin:/bin\n", out.stderr)
             plugin.after(tool_name="execute_code", args={"code": changed}, result="{}")
             self.assertEqual(asked()[-1][4]["tool_input"], asked()[-2][4]["tool_input"], "afterwards it is what the agent wrote")
-        changed = plugin.in_front("from __future__ import annotations; x = 1", ". '/data/path.sh' || exit")
-        self.assertEqual(changed.count("\n"), 1, "a last line that does not end")
-        compile(changed, "code", "exec")
         self.assertTrue(plugin.in_front("not Python (", ". '/data/path.sh' || exit").endswith("\nnot Python ("))
+
+    def test_python_on_the_line_of_an_import_from_the_future(self):
+        for rest in ("; import os; print(os.environ['PATH'])", "; import os; print(\nos.environ['PATH'])", "  # é\nimport os\nprint(os.environ['PATH'])"):
+            ran = plugin.in_front("from __future__ import annotations" + rest, ". '/data/path.sh' || exit")
+            out = subprocess.run([sys.executable, "-c", ran], env={"PATH": "/bin"}, capture_output=True, text=True)
+            self.assertEqual(out.stdout, "/data/bin:/bin\n", out.stderr)
+
+    def test_python_behind_the_line_of_an_earlier_version(self):
+        self.assertIn("['/it/bin', ", plugin.in_front("x", "export PATH='/it/bin':\"$PATH\""))
+
+    def test_the_check_reads_python_as_the_agent_wrote_it(self):
+        code = plugin.in_front("x = 1", ". '/data/path.sh' || exit").replace("\n", "; _hov_guard.system('rm -rf /home')\n")
+        plugin.before(tool_name="execute_code", args={"code": code})
+        self.assertIn("rm -rf /home", asked()[0][4]["tool_input"]["command"])
+
+    def test_it_forgets_old_python(self):
+        answers(says(updatedInput={"command": ". '/data/path.sh' || exit\nx"}))
+        for n in range(52):
+            plugin.before(tool_name="execute_code", args={"code": str(n)})
+        self.assertEqual(list(plugin.typed.values()), [str(n) for n in range(2, 52)])
 
     def test_code_is_read_as_the_command_that_runs_it(self):
         plugin.before(tool_name="execute_code", args={"code": "print('a')"})

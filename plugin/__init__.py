@@ -7,7 +7,6 @@ import ast
 import json
 import logging
 import os
-import re
 import shlex
 import subprocess
 import threading
@@ -17,6 +16,7 @@ SCRIPT = Path(__file__).parent / "hooks" / "run.sh"
 LIMIT = 25  # Hermes gives a hook 30 seconds, and then refuses every command for a minute
 log = logging.getLogger(__name__)
 notices = []  # what the agent is still to be told
+typed = {}  # what the agent wrote, for the last cells of Python that ran with a line of ours
 
 
 def shell():
@@ -73,22 +73,24 @@ def folder(args, task_id):
     return os.path.join(now, os.path.expanduser(args.get("workdir") or ""))
 
 
-FRONT = re.compile(r"^import os as _hov_guard; _hov_guard\.environ\['PATH'\] = .*\n", re.M)
-
-
 def in_front(code, line):
     """What the first line of a changed command does, for Python: the programs that the code starts,
     and the scripts they run, find our rm, git and the like first."""
-    folder = os.path.join(os.path.dirname(shlex.split(line)[1]), "bin")
+    word = shlex.split(line)[1]  # . '…/path.sh', or PATH='…/bin':"$PATH" from a version before Hermes
+    folder = word[5:].rsplit(":", 1)[0] if word.startswith("PATH=") else os.path.join(os.path.dirname(word), "bin")
     ours = (f"import os as _hov_guard; _hov_guard.environ['PATH'] = _hov_guard.pathsep.join([{folder!r}, *(each for each in "
             f"_hov_guard.environ.get('PATH', _hov_guard.defpath).split(_hov_guard.pathsep) if each != {folder!r})])")
     try:  # Python wants an import from __future__ ahead of everything else
-        after_line = max((each.end_lineno for each in ast.parse(code).body
-                          if isinstance(each, ast.ImportFrom) and each.module == "__future__"), default=0)
+        first = [each for each in ast.parse(code).body if isinstance(each, ast.ImportFrom) and each.module == "__future__"]
     except (SyntaxError, ValueError):
-        after_line = 0
+        first = []
+    if not first:
+        return f"{ours}\n{code}"
     lines = code.split("\n")
-    return "\n".join([*lines[:after_line], ours, *lines[after_line:]])
+    row, column = first[-1].end_lineno, first[-1].end_col_offset
+    on_it = lines[row - 1].encode()
+    rest = on_it[column:].decode().lstrip(" \t;")
+    return "\n".join([*lines[:row - 1], on_it[:column].decode(), ours, *([rest] if rest.strip() else []), *lines[row:]])
 
 
 def event(name, tool, args, session_id, task_id):
@@ -96,7 +98,7 @@ def event(name, tool, args, session_id, task_id):
     if tool == "terminal" and isinstance(args.get("command"), str):
         given = {"command": args["command"], "run_in_background": bool(args.get("background"))}
     elif tool == "execute_code" and isinstance(args.get("code"), str):  # read as the command that would run it
-        given = {"command": "python3 -c '" + FRONT.sub("", args["code"], count=1).replace("'", "'\\''") + "'"}
+        given = {"command": "python3 -c '" + args["code"].replace("'", "'\\''") + "'"}
     else:
         return None
     return {"hook_event_name": name, "session_id": session_id or task_id or "hermes", "cwd": folder(args, task_id),
@@ -119,11 +121,17 @@ def before(tool_name="", args=None, session_id="", task_id="", **_):
         return None
     if tool_name == "terminal":
         return {"action": "modify", "args": {"command": changed}}
-    return {"action": "modify", "args": {"code": in_front(args["code"], changed.split("\n", 1)[0])}}
+    code = in_front(args["code"], changed.split("\n", 1)[0])
+    typed[code] = args["code"]
+    for old in list(typed)[:-50]:
+        typed.pop(old, None)
+    return {"action": "modify", "args": {"code": code}}
 
 
 def after(tool_name="", args=None, result="", session_id="", task_id="", **_):
     args = args or {}
+    if tool_name == "execute_code":
+        args = {**args, "code": typed.get(str(args.get("code")), args.get("code"))}
     call = event("PostToolUse", tool_name, args, session_id, task_id)
     if call is None and tool_name not in ("write_file", "patch") or elsewhere():
         return None
