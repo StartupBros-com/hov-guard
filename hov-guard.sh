@@ -3,7 +3,7 @@
 hov_guard() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard" system machine had=
   local at="$data/crush"
-  local version=0.1.34
+  local version=0.1.35
   [ ! -r "$at/VERSION" ] || read -r had <"$at/VERSION"
   if [ "$had" != "$version" ]; then
     mkdir -p "$at/hooks" && unpack "$at" || {
@@ -247,14 +247,14 @@ printf '%s' "$input" | "$program" "$mode"
 END_OF_FILE
 cat >"$at/hooks/programs.sha256.$$" <<'END_OF_FILE' && mv -f "$at/hooks/programs.sha256.$$" "$at/hooks/programs.sha256" || return 1
 # Built by release/build.sh. CI builds them again before it publishes them.
-4b0327db388cae869775e818dc20c6507f50865d09a1eea0aa6f15201778d1d1  hov-guard-darwin-amd64
-45981485b30fa312f9ff2c05af2c8ffc86072c4b6952d2239686049d1bec3e54  hov-guard-darwin-arm64
-26b7f492af6773f1d3d0be40569588bf13ceb373a1d02efdd68204e8adb4a06a  hov-guard-linux-amd64
-87cafb67ac8c17245c46853dbafefcf1fda7db1e504bc995166ac66cf32de295  hov-guard-linux-arm64
-40978176d886b82c9fd9e8add9a4c66c74ad2ea8588e32701f9232d59d2589f1  hov-guard-windows-amd64
+248964fd133e88fed441035afb9043be36acb5dd3ef91b1e76b35506559409b2  hov-guard-darwin-amd64
+fcbbfa83def466d31c3e3c4a5f1c3be51ffaea2b76000573755284f2594b7436  hov-guard-darwin-arm64
+93ff402fd3f8fb5d8155b5fb1447eff37af6e0bf1ce0de0bbb67dbe2bf060f61  hov-guard-linux-amd64
+7b9d03d68f833ff4888222bd22e40805e3a6934124209362f888e596e5b4efab  hov-guard-linux-arm64
+2f29acfd17bcfa49e3c0ea1357ea5cec2c7b27f170ea570369e2a3cebf53e8f0  hov-guard-windows-amd64
 END_OF_FILE
 cat >"$at/VERSION.$$" <<'END_OF_FILE' && mv -f "$at/VERSION.$$" "$at/VERSION" || return 1
-0.1.34
+0.1.35
 END_OF_FILE
 }
 hov_guard
