@@ -234,6 +234,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 	if ev.Cut && strings.HasSuffix(ev.Input.Command, "[truncated]") { // an earlier Grok shortens a very long one
 		return ev.answer(out, reply{Decision: "deny", Reason: refused + "\nIt is so long that only its beginning was handed over to be checked.\nWrite the long part to a file with the tool for that, and use the file in the command."})
 	}
+	refuses = refuses || ev.Host == posit // which takes no other command from a hook
 	req := request{Command: ev.Input.Command, Cwd: ev.Cwd, NoStandIn: true}
 	if ev.Tool == patchTool {
 		req.Command = ev.deletes()
@@ -268,7 +269,7 @@ func hookFor(in io.Reader, out io.Writer, refuses bool) error {
 		if ev.foreign() && !refuses {
 			with = ev.bring()
 		}
-		if with != "" || !ev.foreign() && standInComing(ev.Session, req.Command) {
+		if with != "" || !ev.foreign() && standInComing(ev.Session, req.Command) || ev.Host == posit && ev.Tool == "Bash" && ev.Input.Code == "" && putOnPath() && !movesRm(req.Command) {
 			req.NoStandIn = false
 			d, a = judge()
 		}

@@ -1437,6 +1437,8 @@ func (d *decider) program(st *syntax.Stmt, c *syntax.CallExpr, words []word, arg
 	case interpreter.MatchString(run.name):
 		d.inline(st, run, sh)
 		d.driver(st, run, sh)
+	case rProgram.MatchString(run.name):
+		d.inline(st, run, sh)
 	case runsAs[filepath.Ext(run.name)] != "": // ./reset.py, or uv run reset.py
 		if run.file == "" {
 			run.file = run.name

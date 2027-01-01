@@ -5,6 +5,11 @@
 # --after is the hook after a command: it tells what the command took, and never downloads.
 # A second word names the agent, for the ones that do not run the hooks of Claude Code, or the
 # PowerShell tool.
+if [ "${2-}" = posit ]; then
+  # Posit Assistant leaves out a hook with a field it does not know (onFailure), so it has its own.
+  # What another agent runs here is not for it.
+  case ${CLAUDE_PLUGIN_DATA-} in *[/\\].posit[/\\]*) ;; *) cat >/dev/null; exit 0 ;; esac
+fi
 case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
   # VS Code's own agent runs the hooks of a plugin that is installed in Copilot CLI, and names no
   # data folder. It runs every hook for every tool, so what is not for this one goes.
@@ -23,6 +28,7 @@ case ${2-}:${CLAUDE_PLUGIN_DATA-} in : | powershell:)
   ;;
 esac
 vscode="in VS Code's Command Palette, choose Chat: Open Customizations, then Plugins, hov-guard, Disable Globally"
+posit='press Ctrl+G in Posit Assistant and disable hov-guard'
 if [ "${2-}" = agy ]; then
   # agy lets a command through when its hook fails, so this always answers. It names no data
   # folder; one that is set comes from another agent that agy was started in.
@@ -44,7 +50,7 @@ case ${2-} in gemini | crush | vscode) # which name no data folder either
   [ "$1" = --hook ] || exec sh "$0" "$1"
   ;;
 esac
-case ${2-} in powershell | gemini | crush | vscode)
+case ${1-}:${2-} in --hook:powershell | --hook:gemini | --hook:crush | --hook:vscode | --hook:posit)
   # A failure of this hook does not block, as it does for Bash in Claude Code: on Windows without
   # Git Bash it can never start, and Gemini CLI lets the command through. Where it does start, a
   # check that breaks or hangs says no itself.
@@ -53,6 +59,7 @@ case ${2-} in powershell | gemini | crush | vscode)
     gemini) off='gemini extensions disable hov-guard' ;;
     crush) off='crush plugin uninstall StartupBros-com/hov-guard' ;;
     vscode) off=$vscode ;;
+    posit) off=$posit ;;
   esac
   [ ! -x /usr/bin/timeout ] || limit='/usr/bin/timeout 25' # hooks.json gives up after 30
   code=0
@@ -89,7 +96,9 @@ program=$folder/hov-guard$exe
 [ ! -x "$program" ] || exec "$program" "$mode"
 
 agent=${HOV_GUARD_AGENT-}
-# These run the hooks of Claude Code, and name the data folder a second time.
+# These run the hooks of Claude Code, and name the data folder a second time. Codex and Posit
+# Assistant have the same name for it.
+case $CLAUDE_PLUGIN_DATA in *[/\\].posit[/\\]*) agent=${agent:-posit} ;; esac
 [ "$agent" != '' ] || [ "${PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=codex
 [ "$agent" != '' ] || [ "${COPILOT_PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=copilot
 [ "$agent" != '' ] || [ "${GROK_PLUGIN_DATA-}" != "$CLAUDE_PLUGIN_DATA" ] || agent=grok
@@ -99,7 +108,7 @@ older() { # the program an earlier version of the plugin left here
     [ ! -x "$earlier" ] || found=$earlier
   done
   [ -n "$found" ] || return 1
-  case $agent in gemini | grok | crush | vscode) # one from before it knew this agent lets everything through
+  case $agent in gemini | grok | crush | vscode | posit) # one from before it knew this agent lets everything through
     "$found" --knows "$agent" </dev/null >/dev/null 2>&1 || return 1 ;;
   esac
   program=$found
@@ -136,6 +145,7 @@ case $agent in
   omp) off=$off"omp plugin uninstall hov-guard@$market" ;;
   opencode) off="${off}take hov-guard out of the plugin list in ~/.config/opencode/opencode.json" ;;
   vscode) off=$off$vscode ;;
+  posit) off=$off$posit ;;
   pi) off=$off'pi remove git:github.com/StartupBros-com/hov-guard@stable' ;;
   *) off=$off"claude plugin disable hov-guard@$market" ;;
 esac
@@ -175,7 +185,7 @@ fetch() { # seconds it may take
 deletes() { # what the agent typed looks like a delete; its words about the command are not read
   typed=${input#*'"tool_input"'}
   printf '%s' "${typed#*'"CommandLine"'}" | sed -E 's/"(description|explanation|goal)": *"(\\.|[^"\\])*"//g' |
-    grep -Eiq '(^|[^a-z0-9_]|\\[nrt])(rm|dd|mkfs[a-z0-9.]*|[sc]?fdisk|sgdisk|parted|blkdiscard|deletion|pg_dropcluster|no-backup|shred|wipefs|truncate|rmtree|rmsync|[lpv][gv]remove|(delete|destroy|drop|purge|prune|remove|reset|clean|terminate|uninstall|flush)[a-z]*|down|rb|push|checkout|restore|(terraform|tofu|pulumi)[^;&|]* (apply|up)|repo edit|(rmdir|rd|del|erase) [^;&|]*/[sq]|(rmdir|rd|del|erase|ri) ([^;&|]* )?-r[a-z]*|(clear|format|initialize)-(disk|volume)|diskpart)([^a-z0-9_]|$)|>[^;&|]*(\.ssh/|/dev/([shv]d|xvd|nvme|disk|mapper))'
+    grep -Eiq '(^|[^a-z0-9_]|\\[nrt])(rm|dd|mkfs[a-z0-9.]*|[sc]?fdisk|sgdisk|parted|blkdiscard|deletion|pg_dropcluster|no-backup|shred|wipefs|truncate|rmtree|rmsync|unlink|dir_delete|[lpv][gv]remove|(delete|destroy|drop|purge|prune|remove|reset|clean|terminate|uninstall|flush)[a-z]*|down|rb|push|checkout|restore|(terraform|tofu|pulumi)[^;&|]* (apply|up)|repo edit|(rmdir|rd|del|erase) [^;&|]*/[sq]|(rmdir|rd|del|erase|ri) ([^;&|]* )?-r[a-z]*|(clear|format|initialize)-(disk|volume)|diskpart)([^a-z0-9_]|$)|>[^;&|]*(\.ssh/|/dev/([shv]d|xvd|nvme|disk|mapper))'
 }
 
 arrives() { # the program, which the start of this session is downloading: not every agent waits for that

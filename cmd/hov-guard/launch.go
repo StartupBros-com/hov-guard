@@ -159,7 +159,7 @@ var offline = regexp.MustCompile(` --(?:unshare-net|unshare-all|net(?:work)?[= ]
 
 func filesOnly(name string) bool {
 	return onFiles[name] || diskTools[name] || diskEditors[name] != nil || hasStorage(name) || strings.HasPrefix(name, "mkfs.") ||
-		interpreter.MatchString(name) || winTools[name]
+		interpreter.MatchString(name) || rProgram.MatchString(name) || winTools[name]
 }
 
 // reaches reports a program with a rule here for what it does away from this system's files.

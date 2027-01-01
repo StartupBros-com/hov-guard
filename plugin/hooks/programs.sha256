@@ -1,6 +1,6 @@
 # Built by release/build.sh. CI builds them again before it publishes them.
-4b0327db388cae869775e818dc20c6507f50865d09a1eea0aa6f15201778d1d1  hov-guard-darwin-amd64
-45981485b30fa312f9ff2c05af2c8ffc86072c4b6952d2239686049d1bec3e54  hov-guard-darwin-arm64
-26b7f492af6773f1d3d0be40569588bf13ceb373a1d02efdd68204e8adb4a06a  hov-guard-linux-amd64
-87cafb67ac8c17245c46853dbafefcf1fda7db1e504bc995166ac66cf32de295  hov-guard-linux-arm64
-40978176d886b82c9fd9e8add9a4c66c74ad2ea8588e32701f9232d59d2589f1  hov-guard-windows-amd64
+5475798f796e6835889a2678a3d1fbdf9930746a48b880bebc793850fb69c5c7  hov-guard-darwin-amd64
+5eeb8977cf8a66e5a31c2fe1d8216a723ff47bd7f611750ad73275e0b89ef0de  hov-guard-darwin-arm64
+c973880542ae4b575cb50b12d314ad0614dc9f2ce62755c41bc514fafcd824d1  hov-guard-linux-amd64
+a1130b6bea8715ea16887f7ab0a1f8151af57a1ab714679db3d86d3cd0c6374b  hov-guard-linux-arm64
+4367b7f4910da008006b29ca2a32b98a3fa1c08c6cc990d3a4e81320530e38e8  hov-guard-windows-amd64

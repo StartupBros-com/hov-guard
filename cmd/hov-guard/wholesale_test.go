@@ -173,6 +173,49 @@ func TestDecideInlineCode(t *testing.T) {
 	})
 }
 
+func TestDecideRCode(t *testing.T) {
+	newLab(t).check(t, []decideCase{
+		{"unlink", "", `Rscript -e 'unlink("{home}", recursive = TRUE)'`, "home", "{home}", "fixed"},
+		{"by its tilde", "", `Rscript -e 'unlink("~", TRUE)'`, "home", "{home}", "fixed"},
+		{"all in it", "", `R --vanilla -e "unlink('~/*', recursive=T, force=TRUE)"`, "home", "{home}", "fixed"},
+		{"a checkout in a variable", "", `Rscript -e 'out <- "{repo}"' -e 'unlink(x = out, recursive = TRUE)'`, "checkout", "{repo}", "override"},
+		{"on the input", "", "Rscript - <<'EOF'\nout <- file.path(Sys.getenv(\"HOME\"), \"SITES\", \"repo-a\") # the old one\nfs::dir_delete(out)\nEOF", "checkout", "{repo}", "override"},
+		{"on the input of R", "", "R --no-save <<'EOF'\nunlink(path.expand(\"~\"), recursive = TRUE)\nEOF", "home", "{home}", "fixed"},
+		{"one of many", "", `Rscript -e 'unlink(c("build", "{repo}"), recursive = TRUE)'`, "checkout", "{repo}", "override"},
+		{"by a shell", "", `Rscript -e 'system("rm -rf {repo}")'`, "checkout", "{repo}", "override"},
+		{"by rm itself", "", `Rscript -e 'system2("rm", c("-rf", "{repo}"))'`, "checkout", "{repo}", "override"},
+		{"by rm itself, in one text", "", `Rscript -e 'system2("rm", args = "-rf {repo}")'`, "checkout", "{repo}", "override"},
+		{"by rm, which a shell reads", "", `Rscript -e 'system2("rm", c("-rf", "~"))'`, "home", "{home}", "fixed"},
+		{"by rm, with a list and a name of its own", "", `Rscript -e 'old.dirs <- c("-rf", shQuote("{repo}")); system2(args = old.dirs, command = "rm")'`, "checkout", "{repo}", "override"},
+		{"by rm, with a path put together", "", `Rscript -e 'system2("rm", c("-rf", file.path("{home}", "SITES", "repo-a")))'`, "checkout", "{repo}", "override"},
+		{"by a shell of its own", "", `Rscript -e 'system2("bash", c("-c", shQuote("rm -rf ~")))'`, "home", "{home}", "fixed"},
+		{"by a shell, on a line of its own", "", "Rscript - <<'EOF'\nsystem(\"\necho a\nrm -rf ~\n\", intern = TRUE)\nEOF", "home", "{home}", "fixed"},
+		{"by a shell, named", "", `Rscript -e 'system(intern = TRUE, command = "rm -rf ~")'`, "home", "{home}", "fixed"},
+		{"behind a text of two lines", "", "Rscript - <<'EOF'\nmsg <- \"a\nb\"; unlink(\"~\", recursive=TRUE)\nEOF", "home", "{home}", "fixed"},
+		{"behind an apostrophe in a comment", "", "Rscript - <<'EOF'\n# don't ask\nunlink('~', recursive=TRUE)\nEOF", "home", "{home}", "fixed"},
+		{"the other way round", "", `Rscript -e 'unlink(recursive=TRUE, "~")'`, "home", "{home}", "fixed"},
+		{"by name, cut short", "", `Rscript -e 'unlink(rec = T, x = "~")'`, "home", "{home}", "fixed"},
+		{"a raw text", "", `Rscript -e 'unlink(r"(~)", recursive = TRUE)'`, "home", "{home}", "fixed"},
+		{"a list in a variable", "", `Rscript -e 'old <- c("build", "{repo}"); unlink(old, recursive = TRUE)'`, "checkout", "{repo}", "override"},
+		{"home by another name", "", `Rscript -e 'unlink(fs::path_home(), recursive = TRUE)'`, "home", "{home}", "fixed"},
+		{"behind a variable that leads to itself", "", `Rscript -e 'path <- shQuote(path); system2("ls", path); unlink("~", recursive = TRUE)'`, "home", "{home}", "fixed"},
+		{"behind many other calls", "", "Rscript - <<'EOF'\n" + strings.Repeat("system2('git', 'status')\n", 600) + "unlink('~', recursive = TRUE)\nEOF", "home", "{home}", "fixed"},
+		{"on purpose", "", `HOV_GUARD_REMOVE={repo} Rscript -e 'unlink("{repo}", recursive = TRUE)'`, "", "", ""},
+
+		{"builds and scratch", "", `Rscript -e 'unlink(c("_site", "docs/_book", "/tmp/x"), recursive = TRUE); unlink("out/*"); unlink(tempdir(), recursive = TRUE)'`, "", "", ""},
+		{"one file, or an empty folder", "", `Rscript -e 'unlink("{home}"); file.remove("{home}/a.csv"); unlink("{home}", recursive = FALSE)'`, "", "", ""},
+		{"forced, and not recursive", "", `Rscript -e 'unlink("{home}", FALSE, TRUE); unlink("{home}", force = TRUE)'`, "", "", ""},
+		{"written to a file", "", "Rscript - <<'EOF'\nwriteLines('\nrm_demo <- function() unlink(\"~\", recursive = TRUE)\n', \"demo.R\")\nEOF", "", "", ""},
+		{"a shell on its own files", "", `Rscript -e 'system2("git", c("log", "--oneline", "-3"), stdout = TRUE); system2("rm", c("-rf", "_site", out.dir)); system("make -s", intern = TRUE)'`, "", "", ""},
+		{"quotes around quotes", "", "Rscript - <<'EOF'\nq <- c(shQuote(q), \"'\"); system2('ls', q)\nEOF", "", "", ""},
+		{"variables that lead to themselves", "", `Rscript -e 'path <- shQuote(path); a <- c(b, "x"); b <- file.path(a, "y"); l <- c(l, l, l, l, l, l, l, l, l, l); system2("ls", c("-l", path, a, l)); unlink(b, recursive = TRUE)'`, "", "", ""},
+		{"a variable nobody knows", "", `Rscript -e 'unlink(out_dir, recursive = TRUE); unlink(paste0(base, "/x"), recursive = TRUE)'`, "", "", ""},
+		{"a variable given twice", "", `Rscript -e 'd <- "{home}"; d <- "/tmp/x"; unlink(d, recursive = TRUE)'`, "", "", ""},
+		{"in a comment and in a text", "", "Rscript - <<'EOF'\n# unlink('{home}', recursive = TRUE)\nmessage(\"unlink('{home}', recursive = TRUE)\")\nEOF", "", "", ""},
+		{"everyday", "", `Rscript -e 'library(dplyr); mtcars %>% filter(mpg > 20 & cyl == 4) |> summary(); x <- 5; if (x<-3) print("no")'; R CMD check .; R CMD INSTALL --preclean .; Rscript -e 'devtools::test()' && Rscript analysis.R -e x`, "", "", ""},
+	})
+}
+
 func TestDecideOverSSH(t *testing.T) {
 	newLab(t).check(t, []decideCase{
 		{"home there", "", `ssh box 'rm -rf ~'`, "system", "~", "fixed"},

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -550,6 +551,76 @@ func TestVSCodeFiles(t *testing.T) {
 		if got := strings.Join(ev.wrote(), " "); err != nil || got != want && !host.Windows {
 			t.Errorf("%s: wrote %q, %v", text, got, err)
 		}
+	}
+}
+
+// Posit Assistant refuses a command when a hook says so, and takes no other one from it.
+func TestPosit(t *testing.T) {
+	p, repo := install(t), someRepository(t)
+	scripts(t, repo)
+	posit := "HOV_GUARD_AGENT=posit"
+	event := func(name, tool string, input map[string]any) map[string]any {
+		return map[string]any{"hook_event_name": name, "session_id": "s-1", "cwd": repo, "permission_mode": "normal", "tool_name": tool, "tool_input": input,
+			"tool_response": map[string]any{"type": "tool-result", "output": map[string]any{"type": "text", "value": "(no output)"}}}
+	}
+	if got := p.in("--session-start", map[string]any{"hook_event_name": "SessionStart", "session_id": "s-1", "cwd": repo, "source": "startup"}, posit); got != "" {
+		t.Errorf("session start: %q", got)
+	}
+	code := func(language, code string) map[string]any {
+		return event("PreToolUse", "executeCode", map[string]any{"language": language, "code": code, "description": "tidy"})
+	}
+	for name, ev := range map[string]map[string]any{
+		"terraform destroy": event("PreToolUse", "bash", map[string]any{"command": "terraform destroy"}),
+		"from Python":       code("python", "import shutil\nshutil.rmtree('/usr')"),
+		"from R":            code("r", `old <- "/usr"; unlink(old, recursive = TRUE)`),
+		"from R, untold":    event("PreToolUse", "executeCode", map[string]any{"code": `unlink("/usr", recursive = TRUE)`, "description": "tidy"}),
+		"only known later":  event("PreToolUse", "bash", map[string]any{"command": `rm -rf "$(cat target)"`}),
+	} {
+		if got := p.in("--hook", ev, posit); !strings.Contains(got, `"permissionDecision":"deny"`) {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	for name, ev := range map[string]map[string]any{
+		"ls":       event("PreToolUse", "bash", map[string]any{"command": "ls -la"}),
+		"a script": event("PreToolUse", "bash", map[string]any{"command": "sh clean.sh x"}), // an "allow" would answer for the user
+		"Python":   code("python", "print(1)"),
+		"R":        code("r", "summary(mtcars)"),
+		"a file":   event("PreToolUse", "read", map[string]any{"path": "/etc/hosts"}),
+	} {
+		if got := p.in("--hook", ev, posit); got != "" {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	// The stand-ins are there, and the user's settings put them on PATH.
+	assistant := filepath.Join(t.TempDir(), ".posit", "assistant")
+	data := filepath.Join(assistant, "plugins", "data", "hov-guard", "hov-guard")
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	its := "CLAUDE_PLUGIN_DATA=" + data
+	p.in("--session-start", map[string]any{"hook_event_name": "SessionStart", "session_id": "s-1", "cwd": repo, "source": "startup"}, posit, its)
+	shared, settings := filepath.Join(data, "sessions", "shared-"+runtime.GOOS+"-"+runtime.GOARCH, "bin"), filepath.Join(assistant, "settings.json")
+	late := event("PreToolUse", "bash", map[string]any{"command": `rm -rf "$(cat target)"`})
+	for path, refused := range map[string]bool{"/opt/tools:" + shared: true, shared + ":{env:PATH}": false} {
+		text, err := json.Marshal(map[string]any{"env": map[string]any{"set": map[string]any{"PATH": path}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(settings, text, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.in("--hook", late, posit, its); strings.Contains(got, "deny") != refused {
+			t.Errorf("with PATH %s: %s", path, got)
+		}
+	}
+	remove := event("PreToolUse", "executeCode", map[string]any{"language": "r", "code": "file.remove('.env')", "description": "tidy"})
+	p.in("--hook", remove, posit)
+	if err := os.Remove(filepath.Join(repo, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	remove["hook_event_name"] = "PostToolUse"
+	if told := said(t, p.in("--hook", remove, posit), "hookSpecificOutput", "additionalContext"); !strings.Contains(told, ".env") {
+		t.Errorf("after R removed .env: %q", told)
 	}
 }
 
