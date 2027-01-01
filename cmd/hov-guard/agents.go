@@ -235,8 +235,9 @@ func (ev *event) follow() {
 	if stillRuns.Match(ev.Response) || endedIt.Match(ev.Response) {
 		os.Remove(now)
 		at = whereabouts{Folders: []string{project}}
-	} else if text, err := os.ReadFile(ev.ending()); err == nil && ev.Name == "PostToolUse" && json.Unmarshal(text, &end) == nil {
+	} else if text, err := os.ReadFile(ev.ending()); ev.Name == "PostToolUse" && (err == nil && json.Unmarshal(text, &end) == nil || edited.Match(ev.Response)) {
 		next := whereabouts{Seen: once(slices.Concat(end.Folders, at.Folders, at.Seen))}
+		next.Seen = next.Seen[:min(len(next.Seen), 12)]
 		for _, one := range end.Folders {
 			if info, err := os.Stat(one); one == "" || err == nil && info.IsDir() {
 				next.Folders = append(next.Folders, one)
@@ -265,7 +266,7 @@ func once(folders []string) (list []string) {
 			list = append(list, one)
 		}
 	}
-	if list = list[:min(len(list), 8)]; slices.Contains(folders, "") {
+	if slices.Contains(folders, "") {
 		list = append(list, "")
 	}
 	return list
@@ -301,7 +302,7 @@ func (ev event) elsewhere() bool {
 	return false
 }
 
-var rmOrGit = regexp.MustCompile(`(?:^|[^\w.-])(?:rm|git(?:\s+-C\s+\S+|\s+-\S+)*(?:\s+([a-z-]+))?)(?:$|[^\w.-])`)
+var rmOrGit = regexp.MustCompile(`(?:^|[^\w.-])(?:rm|git(?:\s+-C\s+\S+|\s+-\S+)*(?:\s+([a-z-]+))?)\b`)
 
 // inside is a path as the agent means it: from the folder it works in.
 func (ev event) inside(path string) string {

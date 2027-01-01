@@ -446,6 +446,8 @@ func TestVSCode(t *testing.T) {
 		{"cd /", "pushd etc", "popd"},
 		{"cd /", "make && cd dev"},
 		{"cd /", "make && cd dev", "cd shm", "cd /nowhere"},
+		{"cd /", "cd usr; popd", "cd .."},
+		{"cd /dev/shm", "cd nope || cd ../.."},
 	} {
 		ran("sleep 99", "x\nexit\n\nCommand exited with code 0")
 		at("/dev", "in a new terminal")
@@ -459,6 +461,26 @@ func TestVSCode(t *testing.T) {
 	}
 	ran("cd /dev && ls", "")
 	at("/dev", "after a cd to a full path")
+	ran("ls", "Note: The user manually edited the command to `cd /`, and here is the output")
+	if got := before("find . -type f -delete"); !denied(got) {
+		t.Errorf("after an edited command: %s", got)
+	}
+	ran("sleep 99", "x\nexit\n\nCommand exited with code 0")
+	ran("cd /", "")
+	for _, one := range []string{"bin", "etc", "dev", "lib", "opt", "proc", "run", "sbin", "sys", "tmp", "usr", "var", "home", "root", "srv", "mnt"} {
+		ran("cd /"+one, "")
+	}
+	project = top
+	ran(`cd "$(git rev-parse --show-toplevel)"`, "")
+	at(top, "after many folders, in the project")
+	project = "/dev"
+	ran("cd /etc", "")
+	for command, looks := range map[string]bool{"git status;rm -rf zz": true, "git log|rm -f zz": true, "git -C x clean -fd": true, "git status; git log -1": false, "ls; echo a.rm": false} {
+		if got := before(command); strings.Contains(got, "path.sh") != looks {
+			t.Errorf("%s, in another folder: %s", command, got)
+		}
+	}
+	ran("cd /dev", "")
 	before("cd /") // two at once
 	before("ls")
 	after("cd /", "")
