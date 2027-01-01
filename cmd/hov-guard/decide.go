@@ -136,7 +136,8 @@ type decider struct {
 	saves    atomic.Bool              // and one that keeps settings for good, PATH maybe
 	unsure   atomic.Bool              // it deletes a folder that the text does not tell
 	missing  atomic.Bool              // a shell is given a script that cannot be read
-	ends     atomic.Pointer[stop]     // the folder the shell is in after it
+	stays    bool                     // the next command goes to the same shell
+	ends     atomic.Pointer[stop]     // the folder that one is in after it
 	blind    atomic.Bool              // code runs that is not written in the command, see unseen.go
 	wrote    map[string][]string      // the files the command has written out itself, and what may be in them
 	codeRead atomic.Int64             // how much code and SQL has been read from files
@@ -168,7 +169,7 @@ type shell struct {
 	cwd    string // the folder relative paths start from, "" once nobody can say
 	named  string // that folder as the shell names it ($PWD), a link in the name kept
 	moved  int    // how many times the script has changed folder
-	way    *way   // for the shell of the agent itself: where it can have gone
+	way    *way   // for a terminal that stays open: where it can have gone
 	skip   string // why an rm found from here is not the stand-in, "" when it is
 	prefix string // temporary environment of an enclosing eval, not a change to the caller
 	depth  int
@@ -187,7 +188,6 @@ type shell struct {
 type way struct {
 	been     []string // each of them, if it runs
 	anywhere bool     // one goes to a folder that the command does not name, or is in a file that it loads
-	fresh    string   // the last one goes to this folder, which the command has just made
 }
 
 // written gives a part of the script being read as it stands there.
@@ -273,11 +273,13 @@ func (d *decider) decide(req request) answer {
 			d.meantOnWindows(sh.cwd, req.Meant)
 			d.removes(running{name: "powershell", cwd: sh.cwd}, req.Removes)
 		} else {
-			went := &way{}
-			sh.way = went
+			went := &way{anywhere: inFunction.MatchString(req.Command)}
+			if d.stays {
+				sh.way = went
+			}
 			d.script(req.Command, sh)
 			end := stop{Guess: went.anywhere}
-			if at := cmp.Or(sh.named, sh.cwd, went.fresh); at != "" {
+			if at := cmp.Or(sh.named, sh.cwd); at != "" {
 				end.Folders = []string{at}
 			} else { // the last one is the likeliest
 				end.Folders = append(end.Folders, went.been...)
@@ -391,10 +393,14 @@ func written(sh *shell, w *syntax.Word) string {
 type stop struct {
 	Folders []string
 	Guess   bool
-	Of      string // the command's own name among the agent's calls
 }
 
-var changesFolder = regexp.MustCompile(`(?m)(?:^|[^\w./-])(?:cd|pushd|popd)(?:$|[^\w.=-])`)
+// What can change the folder of the shell that loads a file, and a function that can. A comment
+// does not: the file of a Python environment has the word source in one.
+var (
+	changesFolder = regexp.MustCompile(`(?m)^[^#\n]*?(?:^|[^\w./-])(?:cd|pushd|popd|source|\.)(?:$|[^\w./=-])`)
+	inFunction    = regexp.MustCompile(`(?s)(?:\(\s*\)|\bfunction\s)[^{]*\{.*\b(?:cd|pushd|popd)\b`)
+)
 
 // staysIn reports that the file which `.` or `source` loads holds no cd.
 func (d *decider) staysIn(run running) bool {
@@ -408,8 +414,11 @@ func (d *decider) staysIn(run running) bool {
 		}
 		path = filepath.Join(run.cwd, path)
 	}
-	text, ok := d.scriptText(path)
-	return ok && !changesFolder.MatchString(text)
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() > scriptsAtMost || len(d.wrote[filepath.Clean(path)]) > 0 {
+		return false
+	}
+	text, err := os.ReadFile(path)
+	return err == nil && !changesFolder.Match(text)
 }
 
 // script reads one shell script: the command itself, or one handed to a shell inside
@@ -1622,7 +1631,7 @@ func (d *decider) move(run running, sh *shell) {
 	if from == "" && been > 0 {
 		from = went.been[been-1]
 	}
-	went.anywhere, went.fresh = true, "" // until the folder is read below
+	went.anywhere = true // until the folder is read below
 	if run.name == "popd" || len(to) == 1 && to[0].known && to[0].text == "-" {
 		if been > 0 { // back to where the last one started
 			went.been, went.anywhere = went.been[:been-1], was
@@ -1658,10 +1667,7 @@ func (d *decider) move(run running, sh *shell) {
 		at = filepath.Join(from, target)
 	}
 	if filepath.IsAbs(at) {
-		went.anywhere = was
-		if went.been = append(went.been, at); slices.Contains(before.made, at) {
-			went.fresh = at
-		}
+		went.been, went.anywhere = append(went.been, at), was
 	}
 	if ofTheRun(run.cwd, target) {
 		return

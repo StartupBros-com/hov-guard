@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -195,7 +196,7 @@ func (ev *event) asClaude() {
 // command notes the folder that the command ends in (ends), and the one after it that it ran.
 const (
 	folderNow  = "folder"
-	folderNext = "folder-next"
+	folderNext = "folder-after-"
 )
 
 // stays reports a command that runs in that terminal.
@@ -211,65 +212,96 @@ var (
 	edited    = regexp.MustCompile(`^"Note: The user manually edited the command to `)
 )
 
+// whereabouts is what is known of that terminal: where it can be, the likeliest first and "" for a folder
+// that nothing names, and where it has been, which is where a `cd -` or a popd can lead.
+type whereabouts struct{ Folders, Seen []string }
+
+func (ev event) whereabouts() (at whereabouts) {
+	text, err := os.ReadFile(filepath.Join(sessionFolder(ev.Session), folderNow))
+	if err != nil || json.Unmarshal(text, &at) != nil || len(at.Folders) == 0 {
+		return whereabouts{Folders: []string{ev.Cwd}}
+	}
+	return at
+}
+
 // follow puts the folder where the terminal is in place of the project's, and the others where it
 // can be in also. VS Code does not say whether a command failed, so a cd behind a && may not have run.
 func (ev *event) follow() {
 	if !ev.stays() {
 		return
 	}
-	now, next := filepath.Join(sessionFolder(ev.Session), folderNow), filepath.Join(sessionFolder(ev.Session), folderNext)
+	now, at, project := filepath.Join(sessionFolder(ev.Session), folderNow), ev.whereabouts(), ev.Cwd
 	var end stop
 	if stillRuns.Match(ev.Response) || endedIt.Match(ev.Response) {
 		os.Remove(now)
-		os.Remove(next)
-	} else if text, err := os.ReadFile(next); err == nil && ev.Name == "PostToolUse" && json.Unmarshal(text, &end) == nil && end.Of == ev.ID {
-		os.Remove(next)
-		end.Guess = end.Guess || edited.Match(ev.Response)
-		if end.Guess {
-			end.Folders = append(end.Folders, ev.Cwd)
-		}
-		var are []string
+		at = whereabouts{Folders: []string{project}}
+	} else if text, err := os.ReadFile(ev.ending()); err == nil && ev.Name == "PostToolUse" && json.Unmarshal(text, &end) == nil {
+		next := whereabouts{Seen: once(slices.Concat(end.Folders, at.Folders, at.Seen))}
 		for _, one := range end.Folders {
-			if info, err := os.Stat(one); err == nil && info.IsDir() && !slices.Contains(are, one) {
-				are = append(are, one)
+			if info, err := os.Stat(one); one == "" || err == nil && info.IsDir() {
+				next.Folders = append(next.Folders, one)
 			}
 		}
-		if end.Folders = are; len(are) == 1 && are[0] == ev.Cwd && !end.Guess {
-			os.Remove(now)
-		} else if text, err := json.Marshal(end); err == nil {
-			os.WriteFile(now, text, 0o600)
+		if end.Guess || len(next.Folders) == 0 || edited.Match(ev.Response) {
+			next.Folders = slices.Concat(next.Folders, next.Seen, []string{project, ""})
+		}
+		next.Folders = once(next.Folders)
+		if text, err := json.Marshal(next); err == nil && os.WriteFile(now, text, 0o600) == nil {
+			at = next
 		}
 	}
-	end = stop{}
-	if text, err := os.ReadFile(now); err == nil && json.Unmarshal(text, &end) == nil && len(end.Folders) > 0 {
-		ev.project, ev.Cwd, ev.also = ev.Cwd, end.Folders[0], end.Folders[1:]
+	if ev.Name == "PostToolUse" {
+		os.Remove(ev.ending())
+	}
+	if len(at.Folders) > 1 || at.Folders[0] != project {
+		ev.project, ev.Cwd, ev.also = project, at.Folders[0], at.Folders[1:]
 	}
 }
 
-// elsewhere reports a command with an rm, or a git that throws something away, while the terminal
-// is thought to be in another folder than the project's. That can be wrong, and VS Code can have
-// started a new terminal since. So those look for themselves.
-func (ev event) elsewhere() bool {
-	return ev.stays() && ev.project != "" && throwsAway.MatchString(ev.Input.Command)
+// once is a list with each folder in it once, and "" last.
+func once(folders []string) (list []string) {
+	for _, one := range folders {
+		if one != "" && !slices.Contains(list, one) {
+			list = append(list, one)
+		}
+	}
+	if list = list[:min(len(list), 8)]; slices.Contains(folders, "") {
+		list = append(list, "")
+	}
+	return list
 }
 
-var throwsAway = regexp.MustCompile(`(?:^|[^\w.-])(?:rm|git\b[^;&|\n]*\s(?:checkout|switch|restore|reset|clean|stash|rm|worktree|push|branch\s+-\S*[dDf]))(?:$|[^\w.-])`)
+// ending is the note of where this call leaves the terminal.
+func (ev event) ending() string {
+	return filepath.Join(sessionFolder(ev.Session), fmt.Sprintf("%s%x", folderNext, sha256.Sum256([]byte(ev.ID)))[:len(folderNext)+16])
+}
 
-// ends notes where a command leaves that terminal, when that is not only where it is.
+// ends writes that note, when the terminal is not only where it was.
 func (ev event) ends(end *stop) {
-	if !ev.stays() {
-		return
-	}
-	next := filepath.Join(sessionFolder(ev.Session), folderNext)
-	if end == nil || len(end.Folders) == 1 && end.Folders[0] == ev.Cwd && len(ev.also) == 0 && !end.Guess {
-		os.Remove(next)
-		return
-	}
-	end.Of = ev.ID
-	if text, err := json.Marshal(end); err == nil && os.MkdirAll(filepath.Dir(next), 0o700) == nil {
-		os.WriteFile(next, text, 0o600)
+	if note := ev.ending(); ev.stays() && end != nil && (end.Guess || !slices.Equal(once(end.Folders), once(append([]string{ev.Cwd}, ev.also...)))) {
+		if text, err := json.Marshal(end); err == nil && os.MkdirAll(filepath.Dir(note), 0o700) == nil {
+			os.WriteFile(note, text, 0o600)
+		}
 	}
 }
+
+// elsewhere reports a command with an rm, or a git that can throw something away, while the
+// terminal is thought to be in another folder than the project's. That can be wrong, and VS Code
+// can have started a new terminal since. So those look for themselves. VS Code runs a git that
+// only reads without a question, and would ask about our line.
+func (ev event) elsewhere() bool {
+	if !ev.stays() || ev.project == "" {
+		return false
+	}
+	for _, found := range rmOrGit.FindAllStringSubmatch(ev.Input.Command, -1) {
+		if !slices.Contains([]string{"status", "log", "show", "diff", "grep", "blame", "ls-files", "rev-parse", "add", "commit"}, found[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+var rmOrGit = regexp.MustCompile(`(?:^|[^\w.-])(?:rm|git(?:\s+-C\s+\S+|\s+-\S+)*(?:\s+([a-z-]+))?)(?:$|[^\w.-])`)
 
 // inside is a path as the agent means it: from the folder it works in.
 func (ev event) inside(path string) string {
