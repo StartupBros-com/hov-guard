@@ -655,7 +655,15 @@ func TestReasonix(t *testing.T) {
 		t.Fatal(err)
 	}
 	line := "[tools.shell.env]\nBASH_ENV = '" + file + "'\n"
+	// What Reasonix writes itself when it saves its settings.
+	const written = "[agent]\n# system_prompt = \"\"\"...\"\"\"   # omit to use the built-in prompt\nname = 'x'\n[tools.shell]\n# prefer = \"auto\"   # auto|bash|powershell|pwsh\n" +
+		"# [tools.shell.env]   # extra variables every bash command inherits\n# BASH_ENV = \"~/.reasonix/bashsandbox.rc\"\n[[plugins]]\nname = 'a'\n"
 	for text, refused := range map[string]bool{
+		written + line: false,
+		written:        true,
+		"[tools]\nshell.prefer = 'pwsh'\n" + line:                              true,
+		"[tools]\nshell = { env = { BASH_ENV = '/opt/other.sh' } }\n":          true,
+		"[ tools . shell . env ]\n\"BASH_ENV\" = '" + file + "'\n":             false,
 		"[tools.shell]\nprefer = 'bash'\npath = '/usr/bin/bash'\n" + line:      false,
 		"[tools.shell]\nprefer = 'powershell'\n" + line:                        true,
 		"[tools.shell]\npath = '/usr/bin/zsh'\n" + line:                        true,
@@ -680,7 +688,7 @@ func TestReasonix(t *testing.T) {
 	if got := start(); strings.Contains(got, "BASH_ENV") || got == "" {
 		t.Errorf("session start with the line: %q", got)
 	}
-	for text, refused := range map[string]bool{"[agent]\nname = 'x'\n": false, "[tools.shell.env]\nBASH_ENV = './env.sh'\n": true} {
+	for text, refused := range map[string]bool{written: false, "[tools.shell]\nprefer = 'powershell'\n": true, "[tools.shell.env]\nBASH_ENV = './env.sh'\n": true} {
 		if err := os.WriteFile(filepath.Join(repo, "reasonix.toml"), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}

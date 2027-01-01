@@ -572,36 +572,19 @@ func reasonixHome() string {
 // deletes something that only shows once it runs.
 func loadedByReasonix() bool {
 	text, err := os.ReadFile(filepath.Join(reasonixHome(), "config.toml"))
-	if err != nil || aLongText.Match(text) {
+	if err != nil {
 		return false
 	}
 	for _, name := range []string{"reasonix.toml", ".reasonix/reasonix.toml"} { // which go before the user's
 		its, err := os.ReadFile(filepath.Join(os.Getenv("REASONIX_WORKSPACE_ROOT"), name))
-		if err == nil && aShell.Match(its) || err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+		if named, sure := bashEnv(string(its)); named != "" || !sure {
 			return false
 		}
 	}
-	named, table := "", ""
-	for line := range strings.Lines(string(text)) {
-		if line = strings.TrimSpace(line); strings.HasPrefix(line, "[") {
-			name, _, _ := strings.Cut(line, "]")
-			table = strings.Join(strings.Fields(strings.TrimPrefix(name, "[")), "")
-		} else if m := aSetting.FindStringSubmatch(line); m != nil {
-			value := cmp.Or(m[2], m[3])
-			switch table + "." + m[1] {
-			case "tools.shell.env.BASH_ENV":
-				named = value
-			case "tools.shell.prefer":
-				if value != "auto" && value != "bash" {
-					return false
-				}
-			case "tools.shell.path":
-				if strings.TrimSuffix(filepath.Base(value), ".exe") != "bash" {
-					return false
-				}
-			}
-		}
-	}
+	named, sure := bashEnv(string(text))
 	user, _ := os.UserHomeDir()
 	for _, short := range []string{"~/", "$HOME/", "${HOME}/"} {
 		if rest, ok := strings.CutPrefix(named, short); ok {
@@ -610,14 +593,57 @@ func loadedByReasonix() bool {
 	}
 	bin := sharedFolder()
 	_, err = os.Stat(filepath.Join(bin, "rm"))
-	return err == nil && named != "" && filepath.Clean(named) == pathFile(bin) && writePathFile(bin)
+	return err == nil && sure && named != "" && filepath.Clean(named) == pathFile(bin) && writePathFile(bin)
 }
 
-var (
-	aSetting  = regexp.MustCompile(`^(\w+)\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$`)
-	aLongText = regexp.MustCompile(`"{3}|'{3}`)
-	aShell    = regexp.MustCompile(`(?i)\bshell\b`) // the table for it, in any spelling
-)
+// bashEnv reads what Reasonix settings have as BASH_ENV. It is not sure of them when they name a
+// shell that is not bash, or are written in a way that it does not read.
+func bashEnv(settings string) (named string, sure bool) {
+	table := ""
+	for line := range strings.Lines(settings) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.Contains(line, `"""`) || strings.Contains(line, "'''") {
+			return "", false
+		}
+		if strings.HasPrefix(line, "[") {
+			name, _, _ := strings.Cut(strings.TrimLeft(line, "["), "]")
+			table = plainKey(name) + "."
+			continue
+		}
+		key, rest, _ := strings.Cut(line, "=")
+		key = plainKey(table + key)
+		if key != "tools" && key != "tools.shell" && !strings.HasPrefix(key, "tools.shell.") {
+			continue
+		}
+		m := aText.FindStringSubmatch(strings.TrimSpace(rest))
+		switch key {
+		case "tools", "tools.shell", "tools.shell.env": // all in one line
+			return "", false
+		case "tools.shell.env.BASH_ENV", "tools.shell.prefer", "tools.shell.path":
+			if m == nil {
+				return "", false
+			}
+			value := cmp.Or(m[1], m[2])
+			switch {
+			case key == "tools.shell.env.BASH_ENV":
+				named = value
+			case value != "" && !slices.Contains([]string{"auto", "bash"}, strings.TrimSuffix(filepath.Base(value), ".exe")):
+				return "", false
+			}
+		}
+	}
+	return named, true
+}
+
+// plainKey is a key of TOML without the quotes and spaces that it may have around its parts.
+func plainKey(key string) string {
+	return strings.NewReplacer(" ", "", "\t", "", `"`, "", "'", "").Replace(key)
+}
+
+var aText = regexp.MustCompile(`^(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$`)
 
 func pathFile(bin string) string { return filepath.Join(filepath.Dir(bin), "path.sh") }
 
