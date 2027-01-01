@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -585,8 +586,14 @@ func TestPosit(t *testing.T) {
 		}
 	}
 	// The stand-ins are there, and the user's settings put them on PATH.
-	shared := filepath.Join(p.data, "sessions", "shared-"+runtime.GOOS+"-"+runtime.GOARCH, "bin")
-	settings := filepath.Join(p.data, "..", "..", "..", "..", "settings.json")
+	assistant := filepath.Join(t.TempDir(), ".posit", "assistant")
+	data := filepath.Join(assistant, "plugins", "data", "hov-guard", "hov-guard")
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	its := "CLAUDE_PLUGIN_DATA=" + data
+	p.in("--session-start", map[string]any{"hook_event_name": "SessionStart", "session_id": "s-1", "cwd": repo, "source": "startup"}, posit, its)
+	shared, settings := filepath.Join(data, "sessions", "shared-"+runtime.GOOS+"-"+runtime.GOARCH, "bin"), filepath.Join(assistant, "settings.json")
 	late := event("PreToolUse", "bash", map[string]any{"command": `rm -rf "$(cat target)"`})
 	for path, refused := range map[string]bool{"/opt/tools:" + shared: true, shared + ":{env:PATH}": false} {
 		text, err := json.Marshal(map[string]any{"env": map[string]any{"set": map[string]any{"PATH": path}}})
@@ -596,7 +603,7 @@ func TestPosit(t *testing.T) {
 		if err := os.WriteFile(settings, text, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if got := p.in("--hook", late, posit); strings.Contains(got, "deny") != refused {
+		if got := p.in("--hook", late, posit, its); strings.Contains(got, "deny") != refused {
 			t.Errorf("with PATH %s: %s", path, got)
 		}
 	}
