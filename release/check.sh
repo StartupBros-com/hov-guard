@@ -9,6 +9,8 @@ for file in plugin/.claude-plugin/plugin.json gemini-extension.json package.json
   [ "$manifest" = "$version" ] || { echo "plugin/VERSION says $version and $file $manifest. Run release/prepare.sh." >&2; exit 1; }
 done
 
+grep -qx "version: \"$version\"" plugin/plugin.yaml || { echo "plugin/plugin.yaml has another version than plugin/VERSION, $version. Run release/prepare.sh." >&2; exit 1; }
+
 bash release/crush.sh | cmp -s - hov-guard.sh || { echo "hov-guard.sh is not what release/crush.sh makes. Run: bash release/crush.sh >hov-guard.sh" >&2; exit 1; }
 
 if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then

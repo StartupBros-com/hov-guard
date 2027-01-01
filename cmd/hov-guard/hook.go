@@ -314,11 +314,11 @@ func sessionFolder(session string) string {
 // pathLine puts the stand-ins first on PATH. Claude Code then puts a folder with an rm of its
 // own ahead of them, which hands on to the rm behind the last place that folder has on PATH. A
 // session started from the shell of another one inherits such a place behind the stand-ins, so
-// those go.
+// those go. So does our own, in Hermes Agent, where a shell hands its PATH on to the next command.
 func pathLine(folder string) string {
 	return `_hov_guard_left=$PATH: _hov_guard_path=
 while [ -n "$_hov_guard_left" ]; do
-  case ${_hov_guard_left%%:*} in */rm-guard/*) ;; *) _hov_guard_path=$_hov_guard_path:${_hov_guard_left%%:*} ;; esac
+  case ${_hov_guard_left%%:*} in */rm-guard/* | ` + quoted(filepath.Join(folder, links)) + `) ;; *) _hov_guard_path=$_hov_guard_path:${_hov_guard_left%%:*} ;; esac
   _hov_guard_left=${_hov_guard_left#*:}
 done
 export PATH=` + quoted(filepath.Join(folder, links)) + `"$_hov_guard_path"

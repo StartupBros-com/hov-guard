@@ -3,7 +3,7 @@
 hov_guard() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}/hov-guard" system machine had=
   local at="$data/crush"
-  local version=0.1.32
+  local version=0.1.33
   [ ! -r "$at/VERSION" ] || read -r had <"$at/VERSION"
   if [ "$had" != "$version" ]; then
     mkdir -p "$at/hooks" && unpack "$at" || {
@@ -139,6 +139,7 @@ case $agent in
     esac
     ;;
   gemini) off=$off'gemini extensions disable hov-guard' ;;
+  hermes) off=$off'hermes plugins disable hov-guard' ;;
   omp) off=$off"omp plugin uninstall hov-guard@$market" ;;
   opencode) off="${off}take hov-guard out of the plugin list in ~/.config/opencode/opencode.json" ;;
   pi) off=$off'pi remove git:github.com/StartupBros-com/hov-guard@stable' ;;
@@ -216,14 +217,14 @@ printf '%s' "$input" | "$program" "$mode"
 END_OF_FILE
 cat >"$at/hooks/programs.sha256.$$" <<'END_OF_FILE' && mv -f "$at/hooks/programs.sha256.$$" "$at/hooks/programs.sha256" || return 1
 # Built by release/build.sh. CI builds them again before it publishes them.
-f2399b7a4cb579aa5fac2afd7b9077f4135e779b58ac71921964f04f659f8e38  hov-guard-darwin-amd64
-1fd4dcf594ed48b2249154b1ac94b005be2e7097d44430919fee5869af5dfc4f  hov-guard-darwin-arm64
-67e11ca075917c8f9d938c5a27c89b49a09164bc0b87d95080bb78e36aa79606  hov-guard-linux-amd64
-86c991b28a55768d6ffef3ce01411982a141b572ee28d70c3d0046d884e8360f  hov-guard-linux-arm64
-c13c64e42e9244c56085c77e3469da8f43800612d68e4a1a85ce749666d09984  hov-guard-windows-amd64
+5c0c979de0cb4c8f3183724a9c78118020ba76f7793e69fb09283822c1be9af9  hov-guard-darwin-amd64
+68a7d925f9baa74ed242928f1ef0c6d3b251d973b95fe5aefae5e9654259d875  hov-guard-darwin-arm64
+a8b98526e6521e16d7ce55a712b4a8d0a0f73d2e3ea3630aa1a3320d13c9318c  hov-guard-linux-amd64
+a3c564f9a7d0d4d7dd45dc6015cedc844b835f740951679151cdcbf09e72b601  hov-guard-linux-arm64
+71d9775364ddbde9d76c22f64c1f170db1317fd1819972a50304ba201e0b612d  hov-guard-windows-amd64
 END_OF_FILE
 cat >"$at/VERSION.$$" <<'END_OF_FILE' && mv -f "$at/VERSION.$$" "$at/VERSION" || return 1
-0.1.32
+0.1.33
 END_OF_FILE
 }
 hov_guard

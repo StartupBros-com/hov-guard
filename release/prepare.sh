@@ -16,6 +16,8 @@ for file in plugin/.claude-plugin/plugin.json gemini-extension.json package.json
   manifest=$(jq --arg v "$version" '.version = $v' "$file")
   printf '%s\n' "$manifest" >"$file"
 done
+yaml=$(sed "s/^version: .*/version: \"$version\"/" plugin/plugin.yaml)
+printf '%s\n' "$yaml" >plugin/plugin.yaml
 { echo '# Built by release/build.sh. CI builds them again before it publishes them.'; cat "$out/SHA256SUMS"; } >plugin/hooks/programs.sha256
 bash release/crush.sh >hov-guard.sh
 bash release/check.sh

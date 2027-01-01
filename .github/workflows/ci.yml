@@ -70,6 +70,7 @@ jobs:
         run: |
           bash tests/run.test.sh
           test "$RUNNER_OS" = Windows || node --test tests/*.test.js
+          test "$RUNNER_OS" = Windows || python3 tests/hermes_test.py
       - name: The edition for Anthropic's plugin directory
         if: ${{ !cancelled() }}
         run: bash directory/test.sh
