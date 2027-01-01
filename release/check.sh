@@ -11,6 +11,8 @@ done
 
 grep -qx "version: \"$version\"" plugin/plugin.yaml || { echo "plugin/plugin.yaml has another version than plugin/VERSION, $version. Run release/prepare.sh." >&2; exit 1; }
 
+jq --arg v "$version" '.plugins[0].version = $v' .claude-plugin/marketplace.json | cmp -s - .github/plugin/marketplace.json || { echo ".github/plugin/marketplace.json is not .claude-plugin/marketplace.json with the version $version. Run: jq --arg v $version '.plugins[0].version = \$v' .claude-plugin/marketplace.json >.github/plugin/marketplace.json" >&2; exit 1; }
+
 bash release/crush.sh | cmp -s - hov-guard.sh || { echo "hov-guard.sh is not what release/crush.sh makes. Run: bash release/crush.sh >hov-guard.sh" >&2; exit 1; }
 
 if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then

@@ -1,0 +1,24 @@
+{
+  "name": "hov-guard",
+  "owner": {
+    "name": "StartupBros / House of Vibe",
+    "url": "https://houseofvibe.ai"
+  },
+  "metadata": {
+    "description": "hov-guard, the guard against commands nothing can bring back."
+  },
+  "plugins": [
+    {
+      "name": "hov-guard",
+      "description": "Stops an agent from destroying what you can't get back: your home folder, a server, a database. Saves what git throws away and small files git doesn't hold, such as .env. Everyday work goes straight through. It prevents accidents; it is not a sandbox.",
+      "category": "security",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/StartupBros-com/hov-guard.git",
+        "path": "plugin",
+        "ref": "stable"
+      },
+      "version": "0.1.35"
+    }
+  ]
+}

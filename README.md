@@ -347,7 +347,7 @@ It sends nothing about you, your files or your commands anywhere. It uses the ne
 | Claude Code | `claude plugin update hov-guard@hov-guard` | `/plugin uninstall hov-guard@hov-guard` |
 | Codex | by itself when Codex starts; then approve it again | `codex plugin remove hov-guard@hov-guard-codex` |
 | Copilot CLI | `copilot plugin update hov-guard@hov-guard` | `copilot plugin uninstall hov-guard@hov-guard` |
-| VS Code | **Chat: Update Plugins** in the Command Palette | **Chat: Open Customizations** there, then **Plugins**, hov-guard, **Uninstall** |
+| VS Code | **Chat: Update Plugins** in the Command Palette, once you have sent a message in a Copilot chat. Or by itself: **Chat: Manage Plugin Marketplaces**, and switch on **Auto Update** | **Chat: Open Customizations** there, then **Plugins**, hov-guard, **Uninstall** |
 | Gemini CLI | `gemini extensions update hov-guard` | `gemini extensions uninstall hov-guard` |
 | OpenCode | `rm -rf ~/.cache/opencode/packages/hov-guard@*`, then start OpenCode, which fetches it again | take hov-guard out of the `plugin` list in `~/.config/opencode/opencode.json` |
 | Pi | `pi update --extensions` | `pi remove git:github.com/StartupBros-com/hov-guard@stable` |

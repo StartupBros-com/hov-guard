@@ -16,6 +16,8 @@ for file in plugin/.claude-plugin/plugin.json plugin/.muse-plugin/plugin.json ge
   manifest=$(jq --arg v "$version" '.version = $v' "$file")
   printf '%s\n' "$manifest" >"$file"
 done
+# VS Code finds an update only when the marketplace names a version. It and Copilot CLI read this file first.
+jq --arg v "$version" '.plugins[0].version = $v' .claude-plugin/marketplace.json >.github/plugin/marketplace.json
 yaml=$(sed "s/^version: .*/version: \"$version\"/" plugin/plugin.yaml)
 printf '%s\n' "$yaml" >plugin/plugin.yaml
 { echo '# Built by release/build.sh. CI builds them again before it publishes them.'; cat "$out/SHA256SUMS"; } >plugin/hooks/programs.sha256
