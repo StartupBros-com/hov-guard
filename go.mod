@@ -1,5 +1,5 @@
 module github.com/StartupBros-com/hov-guard
 
-go 1.26.0
+go 1.27.5
 
 require mvdan.cc/sh/v3 v3.15.0
